@@ -1,0 +1,145 @@
+# ad-library-scout
+
+Skill per [Claude Code](https://claude.com/claude-code) che cerca nella [Meta Ad Library](https://www.facebook.com/ads/library/) i 5 migliori prodotti per una keyword, **fisici o digitali**. Tiene solo piccoli e medi store o creator con un'offerta reale e un'inserzione attiva da più di 14 giorni, poi prepara un brief per creare sito e checkout Stripe.
+
+## Come funziona
+
+1. **Raccolta:** lo script salva fino a 15 candidati, uno per inserzionista, con testi e screenshot di inserzione e landing.
+2. **Lettura:** Claude legge ogni candidato e ne valuta coerenza con la keyword, dimensione dello store, tipo di prodotto e offerta.
+3. **Selezione:** lo script applica le soglie e crea il report con i 5 migliori.
+
+Non serve un account Facebook.
+
+## Requisiti
+
+- Claude Code
+- Python 3.9 o superiore
+- Linux o macOS (su Windows, usa WSL)
+
+## Installazione
+
+```bash
+git clone https://github.com/Dexmodzz/ad-library-scout.git
+cd ad-library-scout
+./install.sh
+```
+
+Lo script:
+
+1. crea `.venv` e installa Playwright e Chromium;
+2. copia la skill in `~/.claude/skills/ad-library-scout/`;
+3. crea `~/.config/ad-library-scout/config.json`, se non esiste già.
+
+Non spostare la cartella clonata: contiene il `.venv` usato dalla skill. Se la sposti, riesegui `./install.sh`.
+
+Se su Linux Chromium non parte per librerie mancanti, su Debian e Ubuntu esegui `.venv/bin/python -m playwright install-deps chromium`. Sulle altre distribuzioni installa i pacchetti indicati nell'errore.
+
+## Uso
+
+Apri Claude Code in qualsiasi cartella e scrivi:
+
+```text
+/ad-library-scout
+```
+
+- **Primo avvio:** ti chiede solo come vuoi essere chiamato.
+- **Avvii successivi:** ti saluta e chiede cosa cercare.
+- **Prima di ogni ricerca:** mostra un riepilogo e aspetta il tuo "procedi" o "ok".
+
+Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.
+
+## Test rapido
+
+`--dry-run` prova raccolta, classificazione, filtri ed export con dati e giudizi fittizi, senza aprire il browser. Funziona anche prima dell'installazione:
+
+```bash
+python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
+```
+
+## Da terminale
+
+```bash
+~/.claude/skills/ad-library-scout/run.sh --query "digital planner"
+```
+
+| Opzione | Effetto |
+|---|---|
+| `--query` | Keyword o nicchia |
+| `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
+| `--dry-run` | Dati fittizi, nessun browser |
+| `--config` | Usa un'altra config al posto di quella predefinita |
+| `--headless` | Browser senza finestra (automatico su Linux senza display) |
+| `--set-name` | Salva il nome utente nella config |
+
+Codici di uscita: `0` completato, `1` errore, `2` config, dipendenze o classificazione, `3` blocco di Meta, `130` interruzione.
+
+La raccolta si ferma al file `-raw.json`: la classificazione la fa Claude tramite la skill. Il report si crea poi con `--finalize`.
+
+## Aggiornamento
+
+```bash
+git pull
+./install.sh
+```
+
+La config esistente, compreso il nome, non viene modificata. Le nuove chiavi usano i valori predefiniti finché non le aggiungi.
+
+## Configurazione
+
+Modifica `~/.config/ad-library-scout/config.json`.
+
+| Chiave | Predefinito | Significato |
+|---|---|---|
+| `user_name` | `""` | Nome usato nel saluto |
+| `country`, `language` | `US`, `en` | Paese e lingua |
+| `active_status` | `active` | Solo inserzioni attive |
+| `platforms` | Facebook, Instagram | Piattaforme |
+| `lookback_days` | `90` | Data minima usata nella ricerca |
+| `target_ads` | `5` | Prodotti nel report finale |
+| `max_candidates` | `15` | Candidati grezzi da raccogliere |
+| `min_keyword_relevance` | `65` | Coerenza minima con la keyword (0-100) |
+| `min_age_days` | `14` | L'inserzione più vecchia deve superare questo valore |
+| `min_comments` | `10` | Soglia per il controllo manuale dei commenti |
+| `delay_*_sec` | 5–14 | Pausa tra le azioni |
+| `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
+| `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
+
+## Report
+
+In `output_dir` trovi:
+
+- `<data>-<keyword>.json` e `.md`: report finale con tipo di prodotto, coerenza, link, giorni attivi, landing, stato dei commenti e brief;
+- `<data>-<keyword>-raw.json`: raccolta grezza;
+- `candidates/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` e `classification.json`.
+
+`verification_scope` indica dove è stata cercata l'inserzione più vecchia: `inserzionista` (tra le inserzioni attive della pagina) o `solo_ricerca` (solo nei risultati).
+
+## Limiti
+
+- **Commenti:** la Ad Library non li mostra. Il report indica sempre `da_verificare_commenti` con il link all'inserzione: la soglia `min_comments` va controllata a mano.
+- **Inserzione più vecchia:** è la più vecchia tra quelle caricate. Per inserzionisti con molte inserzioni la data reale può essere precedente.
+- **Selezione:** la classificazione è un giudizio di Claude su ciò che è visibile. La dimensione dello store è una stima. La Ad Library non fornisce vendite né, per la maggior parte delle inserzioni, dati sulla spesa.
+- **Età:** riguarda l'inserzionista, non il singolo prodotto, che può essere più recente.
+- **Landing:** si legge solo la parte alta. Se il sito blocca l'accesso o mostra il prezzo più in basso, un'offerta valida può essere scartata. Prezzi e valuta possono cambiare in base al paese da cui ti colleghi.
+- **Risultati:** possono essere meno di 5 se pochi prodotti superano i controlli.
+- **Pagina di Meta:** se cambia struttura, lo script può richiedere un aggiornamento.
+
+## Pause e blocchi
+
+Lo script usa un solo browser e una sola tab, con pause casuali. Una raccolta con 15 candidati richiede di solito 25-35 minuti. Le pause riducono il carico, ma non garantiscono di evitare blocchi.
+
+Se compare un captcha, un blocco temporaneo o un rate limit, lo script salva i risultati parziali e si ferma. Non tenta di aggirarlo: aspetta alcune ore prima di riprovare e non abbassare le pause.
+
+I termini di Meta limitano la raccolta automatica di dati senza autorizzazione. Verifica i [termini](https://www.facebook.com/terms.php) prima dell'uso, che resta sotto la tua responsabilità. Usa i risultati come ricerca di mercato: non copiare testi, immagini o marchi altrui.
+
+## Disinstallazione
+
+```bash
+rm -rf ~/.claude/skills/ad-library-scout
+rm -rf ~/.config/ad-library-scout          # config
+rm -rf ~/.local/share/ad-library-scout     # report
+```
+
+## Licenza
+
+[MIT](LICENSE)

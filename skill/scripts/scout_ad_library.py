@@ -1,0 +1,1100 @@
+#!/usr/bin/env python3
+"""Ad Library Scout: trova prodotti fisici e digitali attivi nella Meta Ad Library.
+
+Due fasi:
+1. --query     raccoglie i candidati grezzi (scheda, testi, landing) in output_dir/candidates/;
+2. --finalize  legge le classificazioni scritte da Claude e crea il report con i migliori.
+
+Un solo browser, una sola tab, nessun login. Se Meta mostra un captcha, un blocco
+o un rate limit, lo script salva quanto raccolto ed esce senza insistere.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import math
+import os
+import random
+import re
+import struct
+import sys
+import zlib
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+DEFAULT_CONFIG = Path("~/.config/ad-library-scout/config.json").expanduser()
+EXAMPLE_CONFIG = Path(__file__).resolve().parent.parent / "config.example.json"
+LIBRARY_URL = "https://www.facebook.com/ads/library/"
+
+EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_BLOCKED, EXIT_INTERRUPTED = 0, 1, 2, 3, 130
+
+SEARCH_SCROLLS = 8
+ADVERTISER_SCROLLS = 5
+LANDING_TEXT_CHARS = 2000
+PRODUCT_TYPES = ("physical", "digital", "other")
+
+# Mai piccoli store: esclusi prima della raccolta. Gli altri casi li valuta Claude.
+GIANT_HOSTS = (
+    "amazon.com", "amzn.to", "a.co", "walmart.com", "target.com", "ebay.com", "aliexpress.com",
+    "alibaba.com", "temu.com", "shein.com", "bestbuy.com", "costco.com", "homedepot.com", "lowes.com",
+    "wayfair.com", "macys.com", "apps.apple.com", "play.google.com",
+)
+# Pagine social: niente checkout da leggere e spesso serve il login.
+SOCIAL_HOSTS = ("facebook.com", "fb.com", "fb.me", "instagram.com", "messenger.com", "m.me", "whatsapp.com", "wa.me")
+STOPWORDS = {"a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"}
+BLOCK_PHRASES = (
+    "temporarily blocked", "going too fast", "rate limit exceeded", "too many requests",
+    "security check", "confirm you're human", "confirm you’re human", "unusual activity",
+    "temporaneamente bloccato", "controllo di sicurezza",
+)
+CAPTCHA_SELECTOR = (
+    "iframe[src*='captcha' i], iframe[title*='captcha' i], iframe[src*='arkoselabs'], "
+    "form[action*='checkpoint'], #captcha"
+)
+
+
+class ConfigError(Exception):
+    """Configurazione o dipendenze non valide."""
+
+
+class BlockedError(Exception):
+    """Meta ha mostrato captcha, blocco temporaneo o rate limit."""
+
+    ads: list = []  # inserzioni lette nella pagina prima del blocco
+
+
+def log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------- config
+
+def resolve_config_path(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    if DEFAULT_CONFIG.exists():
+        return DEFAULT_CONFIG
+    log(f"Avviso: {DEFAULT_CONFIG} non esiste, uso i valori predefiniti di {EXAMPLE_CONFIG.name}.")
+    return EXAMPLE_CONFIG
+
+
+def read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigError(f"file non trovato: {path}") from exc
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"impossibile leggere {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} deve contenere un oggetto JSON")
+    return data
+
+
+def load_config(path: Path) -> dict:
+    # I valori mancanti (es. dopo un aggiornamento) arrivano dall'esempio.
+    cfg = {**read_json(EXAMPLE_CONFIG), **read_json(path)}
+
+    for key in ("user_name", "country", "language", "active_status", "output_dir"):
+        if not isinstance(cfg[key], str) or (key != "user_name" and not cfg[key].strip()):
+            raise ConfigError(f"'{key}' deve essere un testo")
+    platforms = cfg["platforms"]
+    if not isinstance(platforms, list) or not platforms or not all(isinstance(p, str) for p in platforms):
+        raise ConfigError("'platforms' deve essere una lista di testi non vuota")
+    for key, minimum in (("lookback_days", 1), ("target_ads", 1), ("min_age_days", 0), ("min_comments", 0),
+                         ("max_candidates", 1), ("min_keyword_relevance", 0)):
+        if type(cfg[key]) is not int or cfg[key] < minimum:
+            raise ConfigError(f"'{key}' deve essere un numero intero >= {minimum}")
+    for low, high in (
+        ("delay_min_sec", "delay_max_sec"),
+        ("pause_between_ads_min_sec", "pause_between_ads_max_sec"),
+    ):
+        if any(type(cfg[k]) not in (int, float) for k in (low, high)) or not 0 < cfg[low] <= cfg[high]:
+            raise ConfigError(f"deve valere 0 < '{low}' <= '{high}'")
+    return cfg
+
+
+def to_json(data) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def set_user_name(explicit: str | None, name: str) -> Path:
+    name = " ".join(name.split())
+    if not name:
+        raise ConfigError("il nome non può essere vuoto")
+    path = Path(explicit).expanduser() if explicit else DEFAULT_CONFIG
+    cfg = read_json(path if path.exists() else EXAMPLE_CONFIG)
+    cfg["user_name"] = name
+    write_atomic(path, to_json(cfg))
+    return path
+
+
+# ------------------------------------------------------------------------------ URL
+
+def _base_params(cfg: dict) -> dict:
+    params = {"active_status": cfg["active_status"], "ad_type": "all", "country": cfg["country"],
+              "media_type": "all"}
+    for i, platform in enumerate(cfg["platforms"]):
+        params[f"publisher_platforms[{i}]"] = platform
+    return params
+
+
+def build_search_url(cfg: dict, query: str, today: date) -> str:
+    params = _base_params(cfg)
+    params.update({
+        "content_languages[0]": cfg["language"],
+        "q": query,
+        "search_type": "keyword_unordered",
+        "start_date[min]": (today - timedelta(days=cfg["lookback_days"])).isoformat(),
+    })
+    return f"{LIBRARY_URL}?{urlencode(params)}"
+
+
+def build_advertiser_url(cfg: dict, page_id: str) -> str:
+    # Senza start_date: qui serve trovare l'inserzione attiva più vecchia.
+    params = _base_params(cfg)
+    params.update({"search_type": "page", "view_all_page_id": page_id})
+    return f"{LIBRARY_URL}?{urlencode(params)}"
+
+
+def ad_url(ad_id: str) -> str:
+    return f"{LIBRARY_URL}?{urlencode({'id': ad_id})}"
+
+
+def unwrap_url(url: str | None) -> str:
+    """Rimuove il redirect l.facebook.com e accetta solo URL http(s)."""
+    if not isinstance(url, str) or not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if host in ("l.facebook.com", "lm.facebook.com", "l.instagram.com"):
+            url = parse_qs(parts.query).get("u", [""])[0]
+            parts = urlsplit(url)
+        return url if parts.scheme in ("http", "https") and parts.netloc else ""
+    except ValueError:
+        return ""
+
+
+def host_in(url: str, hosts) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in hosts)
+
+
+def is_public_url(url: str) -> bool:
+    """Le landing sono dati di terzi: mai aprire indirizzi locali o di rete privata."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        # Un ultimo pezzo numerico è un IP scritto in forma abbreviata (es. 127.1).
+        return "." in host and not re.search(r"(\.(local|internal|localhost|lan|home|arpa)|\.(0x)?[0-9a-f]*\d)$", host)
+
+
+# --------------------------------------------------------------- estrazione annunci
+
+def _text(value) -> str:
+    if isinstance(value, dict):
+        value = value.get("text")
+    if not isinstance(value, str) or "{{" in value:  # {{product.name}}: segnaposto di Meta
+        return ""
+    return value.strip()
+
+
+def _parse_start(value) -> date | None:
+    if type(value) in (int, float) and value > 0:
+        return datetime.fromtimestamp(value, tz=timezone.utc).date()
+    if isinstance(value, str):
+        for fmt in ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(value.strip(), fmt).date()
+            except ValueError:
+                pass
+    return None
+
+
+def normalize_ad(raw: dict) -> dict | None:
+    """Converte un annuncio grezzo della Ad Library nel formato interno."""
+    ad_id = str(raw.get("ad_archive_id") or "")
+    start = _parse_start(raw.get("start_date"))
+    if not ad_id.isdigit() or start is None or raw.get("is_active") is False:
+        return None
+    snap = raw.get("snapshot") if isinstance(raw.get("snapshot"), dict) else {}
+    cards = [c for c in (snap.get("cards") or []) if isinstance(c, dict)]
+    sources = [snap, *cards]
+
+    def first(key, convert=_text):
+        return next((v for v in (convert(s.get(key)) for s in sources) if v), "")
+
+    likes = snap.get("page_like_count")
+    platforms = raw.get("publisher_platform") or []
+    if isinstance(platforms, str):
+        platforms = [platforms]
+    return {
+        "ad_id": ad_id,
+        "page_id": str(raw.get("page_id") or ""),
+        "page_name": _text(raw.get("page_name")) or _text(snap.get("page_name")) or "Sconosciuto",
+        "page_like_count": likes if type(likes) is int else None,
+        "start_date": start,
+        "platforms": sorted({str(p).lower() for p in platforms}),
+        "title": first("title"),
+        "body": first("body"),
+        "cta": first("cta_text"),
+        "landing_url": first("link_url", unwrap_url),
+    }
+
+
+def find_raw_ads(node) -> list[dict]:
+    """Cerca gli annunci ovunque nel JSON: non dipende dalla struttura esterna."""
+    found, stack = [], [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if current.get("ad_archive_id") and current.get("start_date"):
+                found.append(current)
+            else:
+                stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return found
+
+
+def parse_json_payload(text: str) -> list[dict]:
+    """Legge risposte JSON singole o con un documento per riga."""
+    text = text.strip().removeprefix("for (;;);")
+    if "ad_archive_id" not in text:
+        return []
+    try:
+        return find_raw_ads(json.loads(text))
+    except json.JSONDecodeError:
+        found = []
+        for line in text.splitlines():
+            try:
+                found.extend(find_raw_ads(json.loads(line)))
+            except json.JSONDecodeError:
+                continue
+        return found
+
+
+# ----------------------------------------------------------------- candidati grezzi
+
+def _tokens(text: str) -> set[str]:
+    words = re.findall(r"\w+", text.lower())
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
+
+
+def keyword_match(ad: dict, query: str) -> float:
+    """Quota di parole della keyword presenti nell'annuncio (0-1). Stima preliminare."""
+    wanted = _tokens(query)
+    wanted = (wanted - STOPWORDS) or wanted
+    found = _tokens(f"{ad['title']} {ad['body']} {ad['page_name']} {ad['landing_url']}")
+    return len(wanted & found) / len(wanted) if wanted else 0.0
+
+
+def rank_candidates(ads: list[dict], query: str, today: date) -> list[dict]:
+    """Un candidato per inserzionista, ordinato per keyword, durata e numero di varianti."""
+    groups: dict[str, list[dict]] = {}
+    for ad in ads:
+        groups.setdefault(ad["page_id"] or ad["page_name"].lower(), []).append(ad)
+    candidates = []
+    for group in groups.values():
+        best = max(group, key=lambda a: (keyword_match(a, query), bool(a["landing_url"]), -a["start_date"].toordinal()))
+        match = keyword_match(best, query)
+        days = max(0, (today - min(a["start_date"] for a in group)).days)
+        score = match * 10 + math.log1p(days) + math.log1p(len(group)) + (2 if best["landing_url"] else 0)
+        candidates.append({
+            "sample": best,
+            "ads": group,
+            "score": round(score, 2),
+            # Senza testo leggibile non si può escludere: decide la lettura della scheda.
+            "likely_relevant": match >= 0.5 or not (best["title"] or best["body"]),
+        })
+    return sorted(candidates, key=lambda c: c["score"], reverse=True)
+
+
+def age_fields(ads: list[dict], verified: bool, cfg: dict, today: date) -> dict:
+    """Inserzione attiva più vecchia dell'inserzionista tra quelle lette."""
+    pool = {a["ad_id"]: a for a in ads}
+    oldest = min(pool.values(), key=lambda a: a["start_date"])
+    days = (today - oldest["start_date"]).days
+    return {
+        "oldest_ad_id": oldest["ad_id"],
+        "oldest_ad_url": ad_url(oldest["ad_id"]),
+        "oldest_ad_start_date": oldest["start_date"].isoformat(),
+        "days_active": days,
+        "age_ok": days > cfg["min_age_days"],
+        "active_ads_found": len(pool),
+        "verification_scope": "inserzionista" if verified else "solo_ricerca",
+    }
+
+
+def new_record(candidate: dict, cfg: dict, today: date, report: dict) -> dict:
+    ad = candidate["sample"]
+    return {
+        "run_id": report["run_id"],
+        "query": report["query"],
+        "dry_run": report["dry_run"],
+        "id": ad["ad_id"],
+        "page_name": ad["page_name"],
+        "page_like_count": ad["page_like_count"],
+        "title": ad["title"],
+        "copy": ad["body"],
+        "cta": ad["cta"],
+        "platforms": ad["platforms"],
+        "ad_library_url": ad_url(ad["ad_id"]),
+        "ad_start_date": ad["start_date"].isoformat(),
+        **age_fields(candidate["ads"], False, cfg, today),
+        "ad_landing_url": ad["landing_url"],
+        "landing_url": ad["landing_url"],
+        "landing_status": "non_aperta",
+        "likely_relevant": candidate["likely_relevant"],
+        "preliminary_score": candidate["score"],
+        "files": {"ad_card": None, "landing_top": None, "landing_text": None},
+    }
+
+
+def prepare_folder(folder: Path) -> None:
+    """Toglie i file di una ricerca precedente sulla stessa inserzione."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("ad_card.png", "meta.json", "landing_top.png", "landing_text.txt", "classification.json"):
+        (folder / name).unlink(missing_ok=True)
+
+
+def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, output_dir: Path) -> None:
+    """Raccolta comune a modalità reale e dry-run. Aggiorna `report` passo passo."""
+    blocked = None
+    try:
+        ads = source.search(report["search_url"])
+    except BlockedError as exc:
+        blocked, ads = exc, exc.ads
+    ads = list({ad["ad_id"]: ad for ad in ads}.values())
+    report["ads_scanned"] = len(ads)
+    small = [ad for ad in ads if not host_in(ad["landing_url"], GIANT_HOSTS)]
+    report["ads_excluded_marketplaces"] = len(ads) - len(small)
+    ranked = rank_candidates(small, query, today)
+    report["advertisers_found"] = len(ranked)
+    candidates = ranked[:cfg["max_candidates"]]
+    log(f"Trovate {len(ads)} inserzioni di {len(ranked)} inserzionisti. Candidati grezzi: {len(candidates)}.")
+
+    def save(record: dict) -> None:
+        write_atomic(output_dir / "candidates" / record["id"] / "meta.json", to_json(record))
+
+    # Le schede si fotografano subito, finché la pagina dei risultati è aperta.
+    for candidate in candidates:
+        record = new_record(candidate, cfg, today, report)
+        folder = output_dir / "candidates" / record["id"]
+        prepare_folder(folder)
+        report["candidates"].append(record)
+        save(record)
+        if source.capture_card(record["id"], folder / "ad_card.png"):
+            record["files"]["ad_card"] = "ad_card.png"
+            save(record)
+    if blocked:
+        raise blocked
+
+    for number, (candidate, record) in enumerate(zip(candidates, report["candidates"]), 1):
+        folder = output_dir / "candidates" / record["id"]
+        page_id = candidate["sample"]["page_id"]
+        log(f"[{number}/{len(candidates)}] {record['page_name']}")
+        if record["likely_relevant"] and page_id:
+            seen = source.advertiser(build_advertiser_url(cfg, page_id))
+            record.update(age_fields([*candidate["ads"], *seen], bool(seen), cfg, today))
+            if not record["files"]["ad_card"] and source.capture_card(record["id"], folder / "ad_card.png"):
+                record["files"]["ad_card"] = "ad_card.png"
+            save(record)
+        url = record["ad_landing_url"]
+        if url and is_public_url(url) and not host_in(url, SOCIAL_HOSTS):
+            if record["likely_relevant"] and record["age_ok"]:
+                source.landing(url, folder, record)
+            else:
+                record["landing_url"] = source.resolve(url)
+        save(record)
+    report["status"] = "da_classificare"
+
+
+# ------------------------------------------------------ classificazione e selezione
+
+def read_classification(path: Path) -> dict:
+    """Legge il giudizio di Claude su un candidato e ne controlla il formato."""
+    data = read_json(path)
+    relevance = data.get("keyword_relevance")
+    if type(relevance) is not int or not 0 <= relevance <= 100:
+        raise ConfigError(f"{path}: 'keyword_relevance' deve essere un intero tra 0 e 100")
+    for key in ("is_small_or_mid_store", "has_real_offer"):
+        if type(data.get(key)) is not bool:
+            raise ConfigError(f"{path}: '{key}' deve essere true o false")
+    if data.get("product_type") not in PRODUCT_TYPES:
+        raise ConfigError(f"{path}: 'product_type' deve essere uno tra {', '.join(PRODUCT_TYPES)}")
+    reason = data.get("reason_keep_or_drop")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ConfigError(f"{path}: 'reason_keep_or_drop' non può essere vuoto")
+    return data
+
+
+def drop_cause(record: dict, verdict: dict, filters: dict) -> str | None:
+    if not record["days_active"] > filters["min_age_days"]:
+        return "inserzione troppo recente"
+    if not verdict["is_small_or_mid_store"]:
+        return "grande azienda o catalogo generico"
+    if verdict["product_type"] == "other":
+        return "né fisico né digitale"
+    if not verdict["has_real_offer"]:
+        return "nessuna offerta reale"
+    if verdict["keyword_relevance"] < filters["min_keyword_relevance"]:
+        return "poco coerente con la keyword"
+    return None
+
+
+def finalize(raw_path: Path) -> int:
+    raw = read_json(raw_path)
+    if raw.get("kind") != "raccolta_grezza":
+        raise ConfigError(f"{raw_path} non è una raccolta grezza (serve il file che finisce con -raw.json)")
+    if raw["status"] == "in_corso":
+        raise ConfigError("la raccolta non è terminata")
+
+    verdicts, problems = {}, []
+    for record in raw["candidates"]:
+        folder = raw_path.parent / "candidates" / record["id"]
+        try:
+            if read_json(folder / "meta.json").get("run_id") != raw["run_id"]:
+                raise ConfigError(f"{folder}: sovrascritta da una ricerca più recente, ripeti la ricerca")
+            verdicts[record["id"]] = read_classification(folder / "classification.json")
+        except ConfigError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise ConfigError("classificazione incompleta:\n  - " + "\n  - ".join(problems))
+
+    filters, dropped, kept = raw["filters"], {}, []
+    for record in raw["candidates"]:
+        verdict = verdicts[record["id"]]
+        cause = drop_cause(record, verdict, filters)
+        if cause:
+            dropped[cause] = dropped.get(cause, 0) + 1
+        else:
+            kept.append((record, verdict))
+    kept.sort(key=lambda item: (item[1]["keyword_relevance"], item[0]["days_active"]), reverse=True)
+    best = kept[:filters["target_ads"]]
+
+    report = {k: raw[k] for k in ("run_id", "query", "dry_run", "stop_reason", "generated_at", "search_url",
+                                  "filters", "ads_scanned", "ads_excluded_marketplaces")}
+    report.update({
+        "status": "completato" if raw["status"] == "da_classificare" else raw["status"],
+        "candidates_classified": len(raw["candidates"]),
+        "candidates_valid": len(kept),
+        "dropped": dropped,
+        "products": [
+            build_product(rank, record, verdict, raw_path.parent, filters)
+            for rank, (record, verdict) in enumerate(best, 1)
+        ],
+    })
+    json_path, md_path = (raw_path.parent / f"{raw['run_id']}{ext}" for ext in (".json", ".md"))
+    write_atomic(json_path, to_json(report))
+    write_atomic(md_path, render_markdown(report))
+
+    print(f"Stato: {report['status']}" + (" (DRY-RUN, dati fittizi)" if report["dry_run"] else ""))
+    print(f"Prodotti: {len(best)}/{filters['target_ads']} (validi: {len(kept)}, classificati: {len(verdicts)})")
+    for p in report["products"]:
+        print(f"  {p['rank']}. [{p['product_type']}] {p['product_name']} | {p['advertiser']} | "
+              f"coerenza {p['keyword_relevance']} | {p['days_active']} giorni")
+    print(f"JSON: {json_path}\nMarkdown: {md_path}")
+    return EXIT_OK
+
+
+def build_product(rank: int, record: dict, verdict: dict, output_dir: Path, filters: dict) -> dict:
+    folder = output_dir / "candidates" / record["id"]
+    landing_text = ""
+    if record["files"]["landing_text"]:
+        landing_text = (folder / record["files"]["landing_text"]).read_text(encoding="utf-8")
+    product = {
+        "rank": rank,
+        "product_type": verdict["product_type"],
+        "product_name": " ".join(record["title"].split()) or f"Prodotto di {record['page_name']}",
+        "advertiser": record["page_name"],
+        "keyword_relevance": verdict["keyword_relevance"],
+        "reason": " ".join(verdict["reason_keep_or_drop"].split()),
+        "ad_id": record["id"],
+        "ad_library_url": record["ad_library_url"],
+        "platforms": record["platforms"],
+        "oldest_ad_url": record["oldest_ad_url"],
+        "oldest_ad_start_date": record["oldest_ad_start_date"],
+        "days_active": record["days_active"],
+        "active_ads_found": record["active_ads_found"],
+        "verification_scope": record["verification_scope"],
+        "landing_url": record["landing_url"],
+        # La Ad Library non espone i commenti: vanno controllati a mano.
+        "comments_status": "da_verificare_commenti",
+        "comments_check_url": record["ad_library_url"],
+        "min_comments": filters["min_comments"],
+        "ad_text": record["copy"][:1200],
+        "cta": record["cta"],
+        "candidate_dir": str(folder),
+    }
+    product["brief"] = build_brief(product, landing_text)
+    return product
+
+
+def build_brief(product: dict, landing_text: str) -> dict:
+    price_re = r"\$\s?\d+(?:,\d{3})*(?:\.\d{2})?"
+    in_ad = re.search(price_re, f"{product['product_name']} {product['ad_text']}")
+    in_landing = re.search(price_re, landing_text)
+    seen = " / ".join(f"{where}: {m.group(0).replace(' ', '')}"
+                      for where, m in (("annuncio", in_ad), ("landing", in_landing)) if m)
+    price = f"Prezzo: da definire (primo visto in {seen}; da verificare)" if seen else \
+        "Prezzo: da definire (nessuno rilevato in automatico; verificare sulla landing)"
+    brief = {
+        "reference": f"{product['product_name']} ({product['advertiser']})",
+        "price_seen": seen or None,
+        "constraints": "Non copiare testi, immagini, marchi o file dell'inserzionista. Usare solo recensioni reali.",
+    }
+    if product["product_type"] == "physical":
+        brief.update({
+            "objective": "Vendere un prodotto fisico della stessa nicchia con marchio e contenuti propri, "
+                         "landing page e checkout Stripe.",
+            "site_sections": [
+                "Hero: beneficio principale, foto proprie del prodotto, pulsante di acquisto",
+                "Problema risolto e dimostrazione d'uso",
+                "Caratteristiche, materiali, misure e varianti",
+                "Tempi e costi di spedizione, resi e garanzia",
+                "Prezzo e pulsante di acquisto",
+                "FAQ, privacy, termini e contatti",
+            ],
+            "stripe_checkout": [
+                "Stripe Checkout con mode=payment e valuta USD",
+                price,
+                "Un Price per variante; shipping_address_collection e shipping_options attivi",
+                "Pagine success_url e cancel_url",
+                "Ordine da evadere solo dopo il webhook checkout.session.completed con firma verificata",
+                "Prima del lancio: fornitore, campione, scorte, costi di spedizione, tasse e margine",
+            ],
+        })
+    else:
+        brief.update({
+            "objective": "Creare un prodotto digitale originale nella stessa nicchia, con landing page e checkout Stripe.",
+            "site_sections": [
+                "Hero: promessa principale, anteprima del prodotto, pulsante di acquisto",
+                "Problema e risultato atteso per il cliente",
+                "Contenuto del pacchetto, con anteprime reali",
+                "Come funziona: acquisto, email, accesso o download",
+                "Prezzo e pulsante di acquisto",
+                "FAQ, politica di rimborso, privacy, termini e contatti",
+            ],
+            "stripe_checkout": [
+                "Stripe Checkout con mode=payment (pagamento singolo) e valuta USD",
+                price,
+                "Pagine success_url e cancel_url",
+                "Consegna solo dopo il webhook checkout.session.completed con firma verificata",
+                "Link di download o accesso con scadenza, inviato via email; prova completa in modalità test",
+            ],
+        })
+    return brief
+
+
+# --------------------------------------------------------------------------- dry-run
+
+def placeholder_png(width: int = 320, height: int = 180) -> bytes:
+    """PNG grigio valido, generato senza librerie esterne."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + b"\xc8" * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class DryRunSource:
+    """Dati fittizi nello stesso formato grezzo di Meta: nessun accesso alla rete."""
+
+    # nome, titolo, landing, giorni nella ricerca, giorni della più vecchia, classificazione
+    # (coerenza, piccolo store, tipo, offerta reale, motivo)
+    SAMPLES = (
+        ("Demo Casa Verde", "{q} Kit", "example.com/kit", 20, 61, (92, True, "physical", True, "Store di nicchia, carrello e spedizione")),
+        ("Demo Creator", "{q} Template", "example.com/template", 33, 33, (95, True, "digital", True, "Creator, download immediato a pagamento")),
+        ("Demo Bottega", "{q} Classic", "example.com/classic", 9, 27, (81, True, "physical", True, "Prodotto singolo con varianti e checkout")),
+        ("Demo Studio", "{q} Course", "example.com/course", 15, 15, (78, True, "digital", True, "Corso con accesso dopo il pagamento")),
+        ("Demo Nicchia", "{q} Pro", "example.com/pro", 45, 80, (88, True, "physical", True, "Piccolo e-commerce, prezzo chiaro")),
+        ("Demo Sesto", "{q} Guide", "example.com/guide", 40, 40, (66, True, "digital", True, "Valido, ma fuori dai primi 5")),
+        ("Demo Soglia", "{q} Limit", "example.com/limite", 14, 14, (90, True, "physical", True, "Offerta valida, da scartare per età")),
+        ("Demo Recente", "{q} New", "example.com/recente", 3, 6, (90, True, "digital", True, "Offerta valida, da scartare per età")),
+        ("Demo Catena", "{q} Deals", "example.com/catena", 50, 300, (85, False, "physical", True, "Grande catena")),
+        ("Demo Gratis", "Free {q} PDF", "example.com/gratis", 30, 30, (80, True, "digital", False, "Lead magnet gratuito")),
+        ("Demo Consulenza", "{q} Coaching", "example.com/call", 30, 50, (70, True, "other", False, "Consulenza generica")),
+        ("Demo Lontano", "{q} Alternative", "example.com/altro", 30, 50, (40, True, "physical", True, "Prodotto diverso dalla keyword")),
+        ("Demo Fuori Tema", "Unrelated", "example.com/fuori", 30, 50, (5, True, "physical", False, "Non riguarda la keyword")),
+        ("Demo Marketplace", "{q} Listing", "www.amazon.com/dp/demo", 60, 60, None),
+    )
+
+    def __init__(self, query: str, today: date):
+        self.query = query
+        self.today = today
+
+    def _raw(self, index: int, days: int, offset: int) -> dict:
+        name, title, landing = self.SAMPLES[index][:3]
+        start = datetime.combine(self.today - timedelta(days=days), datetime.min.time(), timezone.utc)
+        return {
+            "ad_archive_id": str(100000 + index * 10 + offset),
+            "page_id": str(9000 + index),
+            "page_name": name,
+            "is_active": True,
+            "start_date": int(start.timestamp()),
+            "publisher_platform": ["FACEBOOK", "INSTAGRAM"],
+            "snapshot": {
+                "title": title.replace("{q}", self.query.title()),
+                "body": {"text": "Annuncio fittizio (dry-run). Only $19."},
+                "cta_text": "Shop Now",
+                "link_url": f"https://{landing}?utm_source=dryrun",
+                "page_like_count": 1200,
+            },
+        }
+
+    def _load(self, raws: list[dict]) -> list[dict]:
+        payload = json.dumps({"data": {"results": raws}})
+        return [ad for ad in map(normalize_ad, parse_json_payload(payload)) if ad]
+
+    def search(self, url: str) -> list[dict]:
+        return self._load([self._raw(i, s[3], 0) for i, s in enumerate(self.SAMPLES)])
+
+    def advertiser(self, url: str) -> list[dict]:
+        index = int(parse_qs(urlsplit(url).query)["view_all_page_id"][0]) - 9000
+        sample = self.SAMPLES[index]
+        return self._load([self._raw(index, sample[3], 0), self._raw(index, sample[4], 1)])
+
+    def capture_card(self, ad_id: str, path: Path) -> bool:
+        path.write_bytes(placeholder_png())
+        return True
+
+    def landing(self, url: str, folder: Path, record: dict) -> None:
+        (folder / "landing_top.png").write_bytes(placeholder_png())
+        write_atomic(folder / "landing_text.txt", "Landing fittizia (dry-run). Add to cart. $19.00")
+        record["landing_status"] = "letta"
+        record["files"].update(landing_top="landing_top.png", landing_text="landing_text.txt")
+
+    def resolve(self, url: str) -> str:
+        return url
+
+    def classify(self, records: list[dict], output_dir: Path) -> None:
+        """Nel dry-run sostituisce la lettura di Claude con giudizi già pronti."""
+        keys = ("keyword_relevance", "is_small_or_mid_store", "product_type", "has_real_offer", "reason_keep_or_drop")
+        for record in records:
+            verdict = self.SAMPLES[(int(record["id"]) - 100000) // 10][5]
+            write_atomic(output_dir / "candidates" / record["id"] / "classification.json",
+                         to_json(dict(zip(keys, verdict))))
+
+
+# -------------------------------------------------------------------------- browser
+
+# Piano B se il JSON non è leggibile: ricava i dati dalle schede visibili.
+DOM_CARDS_JS = r"""
+() => {
+  const idRe = /Library ID:?\s*(\d+)/g;
+  const count = el => new Set([...(el.innerText || '').matchAll(idRe)].map(m => m[1])).size;
+  const cards = new Map();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const match = /Library ID:?\s*(\d+)/.exec(walker.currentNode.textContent || '');
+    if (!match || cards.has(match[1])) continue;
+    let el = walker.currentNode.parentElement;
+    while (el.parentElement && el.parentElement !== document.body && count(el.parentElement) === 1)
+      el = el.parentElement;
+    el.setAttribute('data-scout-id', match[1]);
+    const links = [...el.querySelectorAll('a[href]')];
+    const out = links.find(a => /\/\/lm?\.facebook\.com\/l\.php/.test(a.href));
+    const page = links.find(a => /facebook\.com\//.test(a.href) && !/l\.php|\/ads\/library/.test(a.href)
+      && a.innerText.trim());
+    cards.set(match[1], {id: match[1], text: el.innerText, landing: out ? out.href : '',
+      title: out ? out.innerText : '', page: page ? page.innerText : ''});
+  }
+  return [...cards.values()];
+}
+"""
+
+
+def raw_from_dom(card: dict) -> dict | None:
+    started = re.search(r"Started running on ([A-Za-z]+ \d{1,2}, \d{4}|\d{1,2} [A-Za-z]+ \d{4})", card["text"])
+    if not started:
+        return None
+    lines = [line.strip() for line in card["title"].splitlines() if line.strip()]
+    # La prima riga del link è di solito il dominio in maiuscolo.
+    title = next((line for line in lines if not re.fullmatch(r"[A-Z0-9.\-/]+", line)), "")
+    return {
+        "ad_archive_id": card["id"],
+        "page_name": card["page"].strip(),
+        "start_date": started.group(1),
+        "snapshot": {"title": title, "body": {"text": card["text"]}, "link_url": card["landing"]},
+    }
+
+
+class BrowserSource:
+    """Un browser, una tab, navigazione sequenziale con pause casuali."""
+
+    def __init__(self, cfg: dict, headless: bool):
+        self.cfg = cfg
+        self.headless = headless
+        self.visits = 0
+        self.responses: list = []
+
+    def __enter__(self):
+        try:
+            from playwright.sync_api import Error, sync_playwright
+        except ImportError as exc:
+            raise ConfigError("Playwright non è installato: esegui ./install.sh") from exc
+        self.playwright_error = Error
+        self.playwright = sync_playwright().start()
+        try:
+            self.browser = self.playwright.chromium.launch(headless=self.headless)
+            self.context = self.browser.new_context(
+                viewport={"width": 1366, "height": 768}, locale="en-US", accept_downloads=False)
+            self.page = self.context.new_page()
+        except BaseException as exc:
+            self.playwright.stop()
+            if isinstance(exc, Error):
+                raise ConfigError(f"impossibile avviare Chromium: {exc}") from exc
+            raise
+        self.page.on("response", self._on_response)
+        return self
+
+    def __exit__(self, *_):
+        try:
+            self.browser.close()
+        except self.playwright_error:
+            pass
+        finally:
+            self.playwright.stop()
+
+    def search(self, url: str) -> list[dict]:
+        return self._collect(url, SEARCH_SCROLLS)
+
+    def advertiser(self, url: str) -> list[dict]:
+        return self._collect(url, ADVERTISER_SCROLLS)
+
+    def capture_card(self, ad_id: str, path: Path) -> bool:
+        """Fotografa la scheda nella pagina aperta (per i video, il fotogramma visibile)."""
+        try:
+            self.page.evaluate(DOM_CARDS_JS)
+            card = self.page.locator(f"[data-scout-id='{ad_id}']")
+            if not card.count():
+                return False
+            card.first.scroll_into_view_if_needed(timeout=10_000)
+            self._wait(random.uniform(0.8, 2.0))  # lascia caricare immagine o anteprima video
+            card.first.screenshot(path=str(path), timeout=15_000)
+            return True
+        except self.playwright_error as exc:
+            log(f"  scheda {ad_id} non fotografata: {str(exc).splitlines()[0]}")
+            return False
+
+    def landing(self, url: str, folder: Path, record: dict) -> None:
+        """Legge la parte alta della landing. Se il sito rifiuta l'accesso, non insiste."""
+        self._pause()
+        try:
+            response = self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            self._pause()
+            final = self.page.url
+            if not is_public_url(final):
+                raise ValueError("redirect verso un indirizzo non pubblico")
+            record["landing_url"] = final
+            text = self.page.locator("body").inner_text(timeout=10_000).strip()[:LANDING_TEXT_CHARS]
+            write_atomic(folder / "landing_text.txt", text)
+            record["files"]["landing_text"] = "landing_text.txt"
+            self.page.screenshot(path=str(folder / "landing_top.png"), timeout=20_000)
+            record["files"]["landing_top"] = "landing_top.png"
+            refused = response is not None and response.status >= 400
+            record["landing_status"] = f"errore_http_{response.status}" if refused else "letta"
+        except (self.playwright_error, ValueError) as exc:
+            record["landing_status"] = "errore"
+            log(f"  landing non letta: {str(exc).splitlines()[0]}")
+
+    def resolve(self, url: str) -> str:
+        """Segue solo i redirect HTTP, senza aprire la pagina."""
+        self._pause()
+        try:
+            response = self.context.request.get(url, timeout=20_000)
+            final = response.url
+            response.dispose()
+            return final if is_public_url(final) else url
+        except self.playwright_error:
+            return url
+
+    def _on_response(self, response) -> None:
+        # Solo le chiamate della Ad Library: i pixel Meta nelle landing non contano.
+        parts = urlsplit(response.url)
+        if (parts.hostname or "").endswith("facebook.com") and parts.path.startswith(("/api/graphql", "/ads/library")):
+            self.responses.append(response)
+
+    def _pause(self, prefix: str = "delay") -> None:
+        self._wait(random.uniform(self.cfg[f"{prefix}_min_sec"], self.cfg[f"{prefix}_max_sec"]))
+
+    def _wait(self, seconds: float) -> None:
+        # Non time.sleep: bloccherebbe gli eventi di rete di Playwright.
+        self.page.wait_for_timeout(seconds * 1000)
+
+    def _collect(self, url: str, max_scrolls: int) -> list[dict]:
+        if self.visits:
+            self._pause("pause_between_ads")
+        self.visits += 1
+        self.responses.clear()
+        response = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        self._pause()
+        self._dismiss_cookies()
+
+        ads: dict[str, dict] = {}
+        try:
+            self._read_page(response, ads, max_scrolls)
+        except BlockedError as exc:
+            exc.ads = list(ads.values())
+            raise
+        return list(ads.values())
+
+    def _read_page(self, response, ads: dict, max_scrolls: int) -> None:
+        if response is not None and response.status in (403, 429):
+            raise BlockedError(f"risposta HTTP {response.status}")
+        self._harvest_embedded(ads)
+        self._harvest(ads)
+        idle = 0
+        for _ in range(max_scrolls):
+            before = len(ads)
+            self._scroll()
+            self._pause()
+            self._harvest(ads)
+            idle = idle + 1 if len(ads) == before else 0
+            if idle == 2:  # fine dei risultati
+                break
+
+    def _scroll(self) -> None:
+        self.page.mouse.move(random.uniform(500, 860), random.uniform(300, 500))
+        for _ in range(random.randint(5, 9)):
+            self.page.mouse.wheel(0, random.uniform(180, 420))
+            self._wait(random.uniform(0.3, 1.1))
+
+    def _dismiss_cookies(self) -> None:
+        pattern = re.compile(r"^(Decline optional cookies|Rifiuta cookie facoltativi)$", re.I)
+        button = self.page.get_by_role("button", name=pattern)
+        if button.count() and button.first.is_visible():
+            button.first.click(timeout=10_000)
+            self._pause()
+
+    def _harvest_embedded(self, ads: dict) -> None:
+        for text in self.page.locator("script[type='application/json']").all_text_contents():
+            self._add(ads, parse_json_payload(text))
+
+    def _harvest(self, ads: dict) -> None:
+        pending, self.responses = self.responses, []
+        for response in pending:
+            if response.status == 429:
+                raise BlockedError("rate limit (HTTP 429)")
+            try:
+                text = response.text()
+            except self.playwright_error:
+                continue  # corpo non più disponibile: resta il piano B sul DOM
+            if "ad_archive_id" not in text and "rate limit exceeded" in text.lower():
+                raise BlockedError("rate limit segnalato da Meta")
+            self._add(ads, parse_json_payload(text))
+        cards = self.page.evaluate(DOM_CARDS_JS)
+        self._check_blocked(has_ads=bool(cards))
+        self._add(ads, [raw for raw in map(raw_from_dom, cards) if raw], overwrite=False)
+
+    @staticmethod
+    def _add(ads: dict, raws: list[dict], overwrite: bool = True) -> None:
+        for ad in filter(None, map(normalize_ad, raws)):
+            if overwrite or ad["ad_id"] not in ads:
+                ads[ad["ad_id"]] = ad
+
+    def _check_blocked(self, has_ads: bool) -> None:
+        path = urlsplit(self.page.url).path
+        if path.startswith(("/checkpoint", "/login")):
+            raise BlockedError(f"Meta ha reindirizzato a {path}")
+        captcha = self.page.locator(CAPTCHA_SELECTOR)
+        if any(captcha.nth(i).is_visible() for i in range(captcha.count())):
+            raise BlockedError("captcha rilevato")
+        # Con gli annunci visibili si guardano solo le finestre di dialogo, perché
+        # il testo di un annuncio può contenere le stesse frasi.
+        texts = self.page.locator("[role='dialog']" if has_ads else "body").all_inner_texts()
+        visible = " ".join(texts).lower()
+        phrase = next((p for p in BLOCK_PHRASES if p in visible), None)
+        if phrase:
+            raise BlockedError(f"messaggio di blocco: '{phrase}'")
+
+
+# --------------------------------------------------------------------------- report
+
+def md(text) -> str:
+    """Testo di terzi su una riga, senza formattazione Markdown attiva."""
+    return re.sub(r"([\\`*_\[\]<>|#])", r"\\\1", " ".join(str(text).split()))
+
+
+def md_link(url: str) -> str:
+    clean = re.sub(r"[<>\s]", "", url)
+    return f"<{clean}>" if clean else "non rilevata"
+
+
+def render_markdown(report: dict) -> str:
+    f = report["filters"]
+    dropped = "; ".join(f"{cause}: {n}" for cause, n in report["dropped"].items()) or "nessuno"
+    lines = [f"# Ad Library Scout: {md(report['query'])}", ""]
+    if report["dry_run"]:
+        lines += ["> **DRY-RUN: dati fittizi, nessuna ricerca reale eseguita.**", ""]
+    lines += [
+        f"- Stato: `{report['status']}`" + (f" ({md(report['stop_reason'])})" if report["stop_reason"] else ""),
+        f"- Data: {report['generated_at']}",
+        f"- Filtri: {f['country']}, lingua {f['language']}, {', '.join(f['platforms'])}, "
+        f"{f['active_status']}, dal {f['start_date_min']}",
+        f"- Soglie: inserzione più vecchia attiva da più di {f['min_age_days']} giorni, "
+        f"coerenza con la keyword almeno {f['min_keyword_relevance']}/100",
+        f"- Inserzioni lette: {report['ads_scanned']}; candidati classificati: {report['candidates_classified']}; "
+        f"validi: {report['candidates_valid']}",
+        f"- Scartati: {dropped}",
+        f"- [Apri la ricerca]({report['search_url']})",
+        "",
+    ]
+    if not report["products"]:
+        lines += ["Nessun prodotto ha superato i controlli.", ""]
+    elif len(report["products"]) < f["target_ads"]:
+        lines += [f"Trovati {len(report['products'])} prodotti su {f['target_ads']} richiesti.", ""]
+    labels = {"physical": "FISICO (`physical`)", "digital": "DIGITALE (`digital`)"}
+    for p in report["products"]:
+        brief = p["brief"]
+        lines += [
+            f"## {p['rank']}. {md(p['product_name'])}",
+            "",
+            f"- **Tipo: {labels[p['product_type']]}**",
+            f"- Coerenza con la keyword: {p['keyword_relevance']}/100",
+            f"- Motivo: {md(p['reason'])}",
+            f"- Inserzionista: {md(p['advertiser'])}",
+            f"- Ad Library: {md_link(p['ad_library_url'])}",
+            f"- Piattaforme: {md(', '.join(p['platforms']) or 'non rilevate')}",
+            f"- Inserzione più vecchia dell'inserzionista: {p['oldest_ad_start_date']} ({p['days_active']} giorni "
+            f"attivi, verifica: `{p['verification_scope']}`): {md_link(p['oldest_ad_url'])}",
+            f"- Landing: {md_link(p['landing_url'])}",
+            f"- Commenti: `{p['comments_status']}`, controllare che siano almeno {p['min_comments']}: "
+            f"{md_link(p['comments_check_url'])}",
+            f"- Screenshot e testi: `{p['candidate_dir']}`",
+            "",
+            "### Brief: sito + checkout Stripe",
+            "",
+            f"**Obiettivo:** {brief['objective']}",
+            "",
+            f"**Riferimento:** {md(brief['reference'])}",
+            "",
+            f"**Testo dell'annuncio:** {md(p['ad_text']) or 'non rilevato'}",
+            "",
+            "**Sezioni del sito:**",
+            "",
+            *[f"- {item}" for item in brief["site_sections"]],
+            "",
+            "**Checkout Stripe:**",
+            "",
+            *[f"- {item}" for item in brief["stripe_checkout"]],
+            "",
+            f"**Vincoli:** {brief['constraints']}",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+# ----------------------------------------------------------------------------- main
+
+def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
+    slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")[:50] or "ricerca"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return {
+        "kind": "raccolta_grezza",
+        "run_id": f"{stamp}-{slug}" + ("-dry-run" if dry_run else ""),
+        "query": query,
+        "dry_run": dry_run,
+        "status": "in_corso",
+        "stop_reason": None,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "search_url": build_search_url(cfg, query, today),
+        "filters": {
+            **{k: cfg[k] for k in ("country", "language", "active_status", "platforms", "lookback_days",
+                                   "target_ads", "min_age_days", "min_comments", "max_candidates",
+                                   "min_keyword_relevance")},
+            "start_date_min": (today - timedelta(days=cfg["lookback_days"])).isoformat(),
+        },
+        "ads_scanned": 0,
+        "ads_excluded_marketplaces": 0,
+        "advertisers_found": 0,
+        "candidates": [],
+    }
+
+
+def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
+    today = date.today()
+    report = new_report(cfg, query, today, dry_run)
+    output_dir = Path(cfg["output_dir"]).expanduser().resolve()
+    demo = DryRunSource(query, today) if dry_run else None
+    log(f"URL: {report['search_url']}")
+    code = EXIT_OK
+    try:
+        if demo:
+            run_pipeline(demo, cfg, query, today, report, output_dir)
+        else:
+            with BrowserSource(cfg, headless) as source:
+                run_pipeline(source, cfg, query, today, report, output_dir)
+    except ConfigError:
+        raise
+    except BlockedError as exc:
+        report.update(status="interrotto_blocco", stop_reason=str(exc))
+        log(f"STOP: {exc}. Salvo i risultati parziali ed esco. Riprova tra alcune ore.")
+        code = EXIT_BLOCKED
+    except KeyboardInterrupt:
+        report.update(status="interrotto_utente", stop_reason="interruzione manuale")
+        code = EXIT_INTERRUPTED
+    except Exception as exc:  # i risultati già raccolti vanno salvati comunque
+        report.update(status="errore", stop_reason=f"{type(exc).__name__}: {exc}")
+        log(f"Errore: {type(exc).__name__}: {exc}")
+        code = EXIT_ERROR
+
+    raw_path = output_dir / f"{report['run_id']}-raw.json"
+    write_atomic(raw_path, to_json(report))
+    print(f"Raccolta: {report['status']}, {len(report['candidates'])} candidati")
+    print(f"Cartelle: {output_dir / 'candidates'}\nRaccolta grezza: {raw_path}")
+    if demo and code == EXIT_OK:
+        demo.classify(report["candidates"], output_dir)
+        return finalize(raw_path)
+    if report["candidates"]:
+        print("Prossimo passo: classifica ogni candidato, poi esegui --finalize con la raccolta grezza.")
+    return code
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Trova prodotti fisici e digitali attivi nella Meta Ad Library.")
+    parser.add_argument("--query", help="keyword o nicchia da cercare")
+    parser.add_argument("--finalize", metavar="RACCOLTA",
+                        help="crea il report finale da un file -raw.json già classificato")
+    parser.add_argument("--config", help=f"config alternativa (predefinita: {DEFAULT_CONFIG})")
+    parser.add_argument("--dry-run", action="store_true", help="prova la pipeline con dati fittizi, senza browser")
+    parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
+    parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
+    args = parser.parse_args(argv)
+    if args.set_name is None and args.finalize is None and not (args.query or "").strip():
+        parser.error("serve --query (oppure --finalize o --set-name)")
+
+    try:
+        if args.set_name is not None:
+            print(f"Nome salvato in {set_user_name(args.config, args.set_name)}")
+            return EXIT_OK
+        if args.finalize is not None:
+            return finalize(Path(args.finalize).expanduser().resolve())
+        cfg = load_config(resolve_config_path(args.config))
+        no_display = sys.platform.startswith("linux") and not (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        return execute(cfg, args.query.strip(), args.dry_run, args.headless or no_display)
+    except ConfigError as exc:
+        log(f"Errore: {exc}")
+        return EXIT_CONFIG
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,18 @@
+{
+  "user_name": "",
+  "country": "US",
+  "language": "en",
+  "active_status": "active",
+  "platforms": ["facebook", "instagram"],
+  "lookback_days": 90,
+  "target_ads": 5,
+  "max_candidates": 15,
+  "min_keyword_relevance": 65,
+  "min_age_days": 14,
+  "min_comments": 10,
+  "delay_min_sec": 5,
+  "delay_max_sec": 14,
+  "pause_between_ads_min_sec": 18,
+  "pause_between_ads_max_sec": 35,
+  "output_dir": "~/.local/share/ad-library-scout/output"
+}
