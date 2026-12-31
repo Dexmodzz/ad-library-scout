@@ -1,6 +1,6 @@
 {
   "name": "ad-library-progress",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fixed progress bar above the prompt during ad-library-scout searches",
   "types": "./types/index.d.ts"
 }

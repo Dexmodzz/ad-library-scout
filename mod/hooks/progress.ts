@@ -16,20 +16,20 @@ export type Snapshot = {
 export type Shown = { run: string; step: number; percent: number }
 
 const STEPS = [
-  "Preparo l'ambiente",
-  'Avvio lo schermo virtuale',
   'Apro la libreria',
   'Scorro i risultati',
   'Leggo gli screenshot',
+  'Preparo i candidati',
   'Apro le landing',
   'Valuto i candidati',
+  'Applico i filtri',
   'Creo il report',
 ]
 // Peso di ogni passo nella barra e secondi tipici di ogni sua unità, da una ricerca reale.
-const WEIGHTS = [1, 1, 6, 18, 19, 48, 6, 1]
-const PACE = [1, 1, 15, 5, 50, 9, 20, 1]
+const WEIGHTS = [8, 18, 19, 4, 44, 5, 1, 1]
+const PACE = [15, 5, 50, 8, 9, 20, 1, 1]
 // Tra una fase e l'altra lavora Claude: il passo si ricava dallo stato.
-const CLAUDE_STEP: Record<string, number> = { da_leggere: 5, da_classificare: 7 }
+const CLAUDE_STEP: Record<string, number> = { da_leggere: 3, da_classificare: 6 }
 
 const CELLS = 24
 const EIGHTHS = ' ▏▎▍▌▋▊▉'

@@ -4,28 +4,30 @@ import { bar, next } from './progress'
 import type { Shown, Snapshot } from './progress'
 
 const BASE: Snapshot = {
-  run_id: 'a', run_started: 1000, changed: 1000, updated: 1000, step: 3, step_percent: 0,
+  run_id: 'a', run_started: 1000, changed: 1000, updated: 1000, step: 1, step_percent: 0,
   step_unit: 1, detail: 'con firefox', status: 'in_corso',
 }
 
 test('parte da 1/8, passa per ogni passo e non torna indietro', () => {
   let shown: Shown | null = null
   let percent = -1
+  // La libreria si apre in 4 secondi, poi parte una fase già più avanti.
   const seen: string[] = []
   for (let t = 1000; t < 1012; t++) {
-    const one: NonNullable<ReturnType<typeof next>> = next({ ...BASE, updated: t }, t, shown)!
+    const one: NonNullable<ReturnType<typeof next>> = next({ ...BASE, updated: t, step: t < 1004 ? 1 : 4 }, t, shown)!
     seen.push(one.row.text.slice(0, 5))
     expect(one.shown.percent >= percent).toBe(true)
     percent = one.shown.percent
     shown = one.shown
   }
-  expect(seen.slice(0, 4)).toEqual(['[1/8]', '[2/8]', '[3/8]', '[3/8]'])
+  expect(seen.slice(0, 8)).toEqual(['[1/8]', '[1/8]', '[1/8]', '[1/8]', '[2/8]', '[3/8]', '[4/8]', '[4/8]'])
+  expect(next(BASE, 1000, null)!.row.text).toBe('[1/8] Apro la libreria')
 })
 
 test('tra le fasi mostra il lavoro di Claude', () => {
-  const s = { ...BASE, run_started: 0, status: 'da_leggere', step: 4, step_percent: 100 }
-  expect(next(s, 1010, null)!.row.text).toBe('[5/8] Leggo gli screenshot')
-  expect(next({ ...s, status: 'da_classificare' }, 1010, null)!.row.text).toBe('[7/8] Valuto i candidati')
+  const s = { ...BASE, run_started: 0, status: 'da_leggere', step: 2, step_percent: 100 }
+  expect(next(s, 1010, null)!.row.text).toBe('[3/8] Leggo gli screenshot')
+  expect(next({ ...s, status: 'da_classificare' }, 1010, null)!.row.text).toBe('[6/8] Valuto i candidati')
 })
 
 test('fine, errore e ricerca abbandonata', () => {
@@ -59,6 +61,6 @@ test('la riga compare sopra il prompt e legge il file', async ($, on) => {
   } as never)
   expect(await (ui as any).find({ type: 'Text', text: /\[1\/8\]/ })).toBeDefined()
   await clock.advance(3000)
-  expect(await (ui as any).find({ type: 'Text', text: /\[3\/8\] Apro la libreria/ })).toBeDefined()
+  expect(await (ui as any).find({ type: 'Text', text: /\[1\/8\] Apro la libreria/ })).toBeDefined()
   await (ui as any).unmount()
 })

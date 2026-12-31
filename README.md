@@ -48,7 +48,7 @@ Open Claude Code in any folder and type:
 - **First run:** it only asks what you want to be called.
 - **Later runs:** it greets you and opens a menu. Choose `SEARCH BY KEYWORD` if you already have a keyword, or `SEARCH BY PROJECT IDEA` to describe your project in one sentence with type, product and niche ("digital, a planner for university students") and get a keyword suggestion.
 - **Before each search:** it shows a summary and a menu you control with the arrow keys and Enter: `PROCEED IN BACKGROUND` (hidden browser), `PROCEED WITH LIVE PREVIEW`, `CHANGE KEYWORD`, `CANCEL`. If you started from a project idea, `CHANGE PROJECT IDEA` replaces `CANCEL`, and Esc cancels.
-- **During the search:** a bar fixed above the prompt shows the step, percentage and time (`[3/8] Apro la libreria ███▌░░░  14%  00m28s`). It advances on its own, with no further questions until the final report.
+- **During the search:** a bar fixed above the prompt shows the step, percentage and time (`[1/8] Apro la libreria █░░░░░░   6%  00m20s`). It advances on its own, with no further questions until the final report.
 
 If Claude Code was already open during installation, restart it to load the skill and the bar.
 
