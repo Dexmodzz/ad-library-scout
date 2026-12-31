@@ -123,32 +123,33 @@ echo "terminale: $opened"
 | Il browser non si apre | Aprire l'indirizzo mostrato nel terminale |
 | Login rifiutato | Controllare di avere un piano Builder o superiore e il workspace giusto, poi ripetere `OPEN TERMINAL & COPY` |
 
-**Piano:** se una risposta dell'MCP indica il piano, usala. Se non è leggibile, apri un menu con `YES` e `NO` e questa domanda:
+**Piano:** è l'unica domanda dopo la verifica. Menu con header `Plan`:
 
-> Confermi di avere un piano Builder attivo su Base44?
+> Confermi di avere un piano Builder o superiore attivo su Base44?
 
-Con `NO` spiega che serve un piano Builder o superiore (https://base44.com/pricing), ricorda dov'è il report e termina.
+1. `YES`: Builder or higher
+2. `NO`: Free plan, a lower plan or not sure
+
+Con `YES` vai subito alla sezione 3. Con `NO` spiega che serve un piano Builder o superiore (https://base44.com/pricing), ricorda dov'è il report e termina.
 
 ## 3. Brief
 
-Leggi il report JSON. Raccogli solo ciò che manca, in al massimo due passaggi:
+Scrivi questo messaggio e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu, non elencare i prodotti del report e non proporne di tuoi.
 
-1. **Prodotto:** menu con i primi 3 `products` (nome e tipo) e `NEW PRODUCT`. Se i prodotti sono di più, elencali tutti sopra il menu: l'utente può scriverne il numero. Se la lista è vuota, chiedi direttamente il nuovo prodotto.
-2. **Dettagli**, in un solo messaggio:
+> **Cosa vuoi creare?** Scrivilo qui sotto con parole tue, in un solo messaggio. Puoi indicare:
+> - un prodotto appena trovato nel report, oppure uno nuovo
+> - lo stile, il prezzo e la lingua del sito
+> - il link di un concorrente e cosa cambiare
 
-> Scrivimi in poche righe:
-> - **Idea:** come vuoi il sito, oppure il link di un concorrente e cosa cambiare
-> - **Prezzo:** fascia di prezzo
-> - **Stile:** colori e tono
-> - **Lingua** del sito
-
-Completa ciò che manca con il `brief` del prodotto e con ipotesi ragionevoli, e dichiarale. Di un concorrente usa solo struttura e idee; se la pagina non si apre, chiedi una descrizione.
+- Apri il report solo se l'utente cita un suo prodotto: cerca quello in `products` e usa il suo `brief`. Se non lo trovi o i possibili sono più di uno, chiedi quale intende.
+- Non fare altre domande sui dettagli mancanti: scegli ipotesi ragionevoli e dichiarale nella conferma della sezione 4. Chiedi un chiarimento solo se non si capisce cosa vendere.
+- Di un concorrente usa solo struttura e idee; se la pagina non si apre, chiedi una descrizione.
 
 ## 4. App e modifiche
 
 1. **App:** mostra le app di `list_user_apps` in un menu (le 3 più recenti e `NEW APP`; le altre in elenco sopra). Con `NEW APP` usa `create_base44_app` con il brief, se disponibile, e aspetta la fine della creazione; altrimenti chiedi di creare un'app vuota su Base44 e di dirti il nome.
 2. **Lettura:** passa sempre l'`appId` scelto. Leggi la struttura con `list_directory`, poi `AGENTS.md` e il file delle route: `src/routes/` in un'app TanStack Start, `src/App.jsx` in un'app Vite. Non cambiare framework, router o file di configurazione della build.
-3. **Conferma:** riassumi in poche righe app, pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Menu: `PROCEED`, `CHANGE BRIEF`, `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla.
+3. **Conferma:** riassumi in poche righe app, pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Riporta anche le ipotesi fatte su prezzo, stile e lingua. Menu: `PROCEED`, `CHANGE BRIEF` (torna al messaggio della sezione 3), `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla.
 4. **Checkpoint iniziale:** `create_checkpoint` con nome `Before ad-library-scout`. Se fallisce, non modificare nulla e riporta l'errore.
 5. **Modifiche:** `edit_file` per i file esistenti (`dry_run: true` se la modifica è delicata), `write_file` per quelli nuovi. Usa `overwrite: true` solo su file già letti e compresi nella conferma. Pagina minima: titolo con il beneficio, prodotto, prezzo, contenuto dell'offerta, domande frequenti e pulsante di acquisto. Finché Stripe non è attivo il pulsante non deve simulare un pagamento.
 6. **Verifica:** se c'è `run_command`, esegui `npm run build` e correggi gli errori. Se non riesci, dillo: non dichiarare funzionante un'app che non compila.
