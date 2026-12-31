@@ -27,25 +27,11 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
-## Avanzamento in chat
+## Avanzamento
 
-L'utente non vede l'output dei comandi: vede solo ciò che scrivi. La barra va quindi riportata in chat, in stile `dnf`. I passi sono 8.
+Una barra fissa sopra il prompt (mod `ad-library-progress`) mostra da sola passo, percentuale e tempo, anche mentre leggi e classifichi. Quindi non scrivere mai barre, righe `[n/8]` o percentuali in chat, e non controllare a intervalli l'avanzamento.
 
-Per `--query` e `--import-ads`:
-
-1. avvia il comando in background;
-2. esegui `~/.claude/skills/ad-library-scout/run.sh --watch`: aspetta la prossima novità (al massimo 25 secondi) e stampa solo le righe nuove;
-3. riporta subito le righe `[n/8]` in chat, in un blocco di codice, identiche e senza commenti;
-4. finché stampa `STATO: in_corso`, ripeti dal punto 2, senza chiudere il turno. Con un altro stato la fase è finita: leggi l'output del comando in background e prosegui.
-
-Se `--watch` risponde `nessuna ricerca in corso`, controlla l'output del comando in background.
-
-I passi 5 e 7 li svolgi tu. Scrivi la riga quando inizi e, se il lavoro è lungo, anche a metà:
-
-```text
-[5/8] Leggo gli screenshot        0% |░░░░░░░░░░░░░░░░░░░░| 0/10
-[7/8] Valuto i candidati         50% |██████████░░░░░░░░░░| 8/15
-```
+Avvia `--query` e `--import-ads` in background, senza altri comandi per seguirli: chiudi il turno con una frase breve e riprendi alla notifica di fine. Durante la ricerca non leggere il codice dello script: le istruzioni qui bastano.
 
 ## Flusso
 
@@ -79,14 +65,14 @@ Mostra questo riepilogo. Se la config è stata modificata a mano, usa i suoi val
 
 Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Ricerca`, testo `Avvio la ricerca per "<keyword>"?` e queste opzioni, in quest'ordine:
 
-1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; in chat vedi l'avanzamento
+1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; la barra sopra il prompt mostra l'avanzamento
 2. `PROCEED WITH LIVE PREVIEW`: come sopra, ma un riquadro mostra dal vivo cosa fa la skill
 3. `CHANGE KEYWORD`: scegli un'altra parola chiave
 4. `CANCEL`: chiudi la skill senza cercare
 
 Scrivi le etichette esattamente così, in inglese e in maiuscolo.
 
-- **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag. La barra in chat va mostrata comunque.
+- **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
 - **CHANGE KEYWORD:** chiedi di nuovo solo la keyword (passo 2, senza saluto), poi mostra il nuovo riepilogo e il menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
@@ -99,13 +85,13 @@ Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la
 Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
-2. Avvia in background e riporta l'avanzamento con `--watch` (vedi "Avanzamento in chat"):
+2. Avvia in background (vedi "Avanzamento"):
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD'
 ```
 
-3. Scrivi la riga `[5/8]`, poi leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
+3. Leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
 4. Scrivi `ads.json` nella stessa cartella:
 
 ```json
@@ -125,7 +111,7 @@ Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
    - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Avvia in background, sempre con `--watch`, l'apertura delle landing (fino a 15, di solito 3-7 minuti):
+5. Avvia in background l'apertura delle landing (fino a 15, di solito 3-7 minuti):
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --import-ads 'PERCORSO-raw.json'
@@ -149,8 +135,6 @@ Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
 **Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background: salta i punti 3-6 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
 
 ### 5. Lettura e classificazione (obbligatorio)
-
-Scrivi la riga `[7/8]`.
 
 Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quelli che sembrano da scartare. Nella cartella `candidates/<id>/` leggi con lo strumento Read:
 

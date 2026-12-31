@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.log
+
+# Generato da Claude Code per l'editor
+mod/tsconfig.json
+mod/.claude-plugin/types/

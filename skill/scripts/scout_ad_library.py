@@ -50,7 +50,6 @@ PROFILES_DIR = Path("~/.local/share/ad-library-scout").expanduser()
 STEPS = ("Preparo l'ambiente", "Avvio lo schermo virtuale", "Apro la libreria", "Scorro i risultati",
          "Leggo gli screenshot", "Apro le landing", "Valuto i candidati", "Creo il report")  # 5 e 7 li svolge Claude
 TOTAL_STEPS = len(STEPS)
-WATCH_SEC = 25  # attesa massima di --watch prima di mostrare di nuovo il passo in corso
 HEARTBEAT_SEC = 5
 
 # nome, famiglia, comandi: in ordine di preferenza.
@@ -1105,6 +1104,10 @@ def step_row(step: int, percent: int, seconds: float, detail: str = "") -> str:
     return f"{row}  {detail}".rstrip()
 
 
+# Letto ogni secondo dal mod ad-library-progress, che disegna la barra fissa in Claude Code.
+LIVE_PATH = Path.home() / ".local/share/ad-library-scout/progress.json"
+
+
 class Progress:
     """Righe di avanzamento su stdout, progress.json aggiornato e heartbeat nelle attese lunghe."""
 
@@ -1112,7 +1115,8 @@ class Progress:
         self.path = path
         self.state = {"phase": "avvio", "step": 0, "total_steps": TOTAL_STEPS, "detail": "", "percent": 0,
                       "step_percent": 0, "screenshots_count": 0, "updated_at": "", "status": "in_corso",
-                      "started": time.time(), "completed": []}
+                      "started": time.time(), "completed": [], "run_started": time.time(),
+                      "changed": time.time(), "step_unit": 1.0}
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.last = time.monotonic()
@@ -1124,10 +1128,13 @@ class Progress:
             completed, ended = list(before["completed"]), datetime.fromisoformat(before["updated_at"]).timestamp()
         except (ConfigError, KeyError, ValueError, TypeError):
             completed, ended = [], time.time()
+            before = {}
+        self.state["run_started"] = before.get("run_started", self.state["run_started"])
         completed = [row for row in completed if row["step"] < step - 1]
         completed.append({"step": step - 1, "seconds": time.time() - ended, "detail": ""})
         print(step_row(step - 1, 100, time.time() - ended), flush=True)
-        self.state.update(completed=completed, step=step, phase=phase, started=time.time())
+        self.state.update(completed=completed, step=step, phase=phase, started=time.time(),
+                          changed=time.time())
 
     def __enter__(self):
         threading.Thread(target=self._beat, daemon=True).start()
@@ -1147,6 +1154,11 @@ class Progress:
             write_atomic(self.path, to_json(state))
         except OSError as exc:
             log(f"Avviso: {self.path} non aggiornato: {exc}")
+        live = {k: state[k] for k in ("run_started", "changed", "step", "step_percent", "step_unit", "detail", "status")}
+        try:
+            write_atomic(LIVE_PATH, to_json({**live, "run_id": self.path.parent.name, "updated": time.time()}))
+        except OSError as exc:
+            log(f"Avviso: {LIVE_PATH} non aggiornato: {exc}")
 
     def _beat(self) -> None:
         while not self.stop.wait(1):
@@ -1162,51 +1174,20 @@ class Progress:
                                        "detail": state["detail"]})
 
     def update(self, detail: str, step: int | None = None, phase: str | None = None, done: float | None = None,
-               **state) -> None:
-        """`done` è la quota completata del passo corrente, da 0 a 1."""
+               parts: int = 1, **state) -> None:
+        """`done` è la quota completata del passo corrente, da 0 a 1; `parts` in quante parti è diviso."""
         with self.lock:
             self.last = time.monotonic()
             if step is not None and step != self.state["step"]:
                 self._close_step()
-                self.state.update(step=step, phase=phase, started=time.time(), step_percent=0)
+                self.state.update(step=step, phase=phase, started=time.time(), changed=time.time(), step_percent=0,
+                                  step_unit=1.0)
             self.state.update(detail=detail, **state)
             if done is not None:
-                self.state["step_percent"] = int(100 * done)
+                self.state.update(step_percent=int(100 * done), step_unit=1 / parts, changed=time.time())
                 if done >= 1:
                     self._close_step()
             self._emit()
-
-
-def watch(output_dir: Path) -> int:
-    """Aspetta la prossima novità della ricerca in corso e stampa solo le righe nuove, da mostrare in chat."""
-    deadline = time.monotonic() + WATCH_SEC
-    while True:
-        state, path = {}, None
-        for path in sorted((output_dir / "screens").glob("*/progress.json"), key=lambda f: f.stat().st_mtime)[-1:]:
-            if time.time() - path.stat().st_mtime < 60:
-                state = read_json(path)
-        cursor = path.with_name("watch.json") if path else None
-        shown = read_json(cursor) if cursor and cursor.exists() else {"step": 0, "final": None}
-        if state and state["updated_at"] != shown["final"]:  # una fase già annunciata come finita non si ripete
-            seen = shown["step"]
-            fresh = [row for row in state["completed"] if row["step"] > seen]
-            running = state["status"] == "in_corso"
-            if fresh or not running or time.monotonic() >= deadline:
-                for row in fresh:
-                    print(step_row(row["step"], 100, row["seconds"], row["detail"]))
-                write_atomic(cursor, to_json({"step": fresh[-1]["step"] if fresh else seen,
-                                              "final": None if running else state["updated_at"]}))
-                if running and state["step"] and all(r["step"] != state["step"] for r in state["completed"]):
-                    print(step_row(state["step"], state["step_percent"], time.time() - state["started"],
-                                   state["detail"]))
-                print(f"STATO: {state['status']} (totale {state['percent']}%)")
-                if not running and state["status"] not in ("da_leggere", "da_classificare", "completato"):
-                    print(f"DETTAGLIO: {state['detail']}")
-                return EXIT_OK
-        elif time.monotonic() >= deadline:
-            print("STATO: nessuna ricerca in corso")
-            return EXIT_ERROR
-        time.sleep(0.5)
 
 
 def progress_path(output_dir: Path, run_id: str) -> Path:
@@ -1608,7 +1589,7 @@ class RealBrowserSource:
 
     def landing(self, url: str, folder: Path, record: dict) -> None:
         number, total = self.position
-        self.progress.update(f"{number}/{total} {urlsplit(url).hostname}", done=(number - 1) / total)
+        self.progress.update(f"{number}/{total} {urlsplit(url).hostname}", done=(number - 1) / total, parts=total)
         self.open(url)
         path = folder / "landing_top.png"
         if self.shot(path):
@@ -1821,7 +1802,7 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
             progress.update(f"con {source.plan['browser'][0]}", 3, "apertura")
             source.open(report["search_url"])
             total = source.shots_wanted + extra
-            progress.update("puoi continuare a usare il PC", 4, "scroll")
+            progress.update("puoi continuare a usare il PC", 4, "scroll", done=0, parts=total)
             for number in range(1, total + 1):
                 name = f"shot_{number:02d}.png"
                 if source.shot(screens / name):
@@ -1829,7 +1810,7 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
                     outcome = f"salvato {name}"
                 else:
                     outcome = "screenshot non riuscito"
-                progress.update(f"{number}/{total} {outcome}", done=number / total,
+                progress.update(f"{number}/{total} {outcome}", done=number / total, parts=total,
                                 screenshots_count=len(report["screenshots"]))
                 if number < total:
                     source.scroll()
@@ -1950,12 +1931,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="controlla browser, display, strumenti e pacchetti mancanti, senza raccolta")
     parser.add_argument("--visual", "--virt", choices=("true", "false"), nargs="?", const="true", default="false",
                         help="true = mostra il display virtuale in una finestra di anteprima (predefinito: false)")
-    parser.add_argument("--watch", action="store_true",
-                        help="aspetta la prossima novità della ricerca in corso e stampa le righe di avanzamento")
     parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
     parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
     args = parser.parse_args(argv)
-    if args.set_name is None and args.finalize is None and args.import_ads is None and not args.watch and not (args.query or "").strip():
+    if args.set_name is None and args.finalize is None and args.import_ads is None and not (args.query or "").strip():
         parser.error("serve --query (oppure --import-ads, --finalize o --set-name)")
     if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None
                             or args.import_ads is not None):
@@ -1969,8 +1948,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.finalize is not None:
             return finalize(Path(args.finalize).expanduser().resolve())
         cfg = load_config(resolve_config_path(args.config))
-        if args.watch:
-            return watch(Path(cfg["output_dir"]).expanduser().resolve())
         if args.import_ads is not None:
             return import_ads(cfg, Path(args.import_ads).expanduser().resolve(), visual)
         no_display = sys.platform.startswith("linux") and not (

@@ -13,15 +13,15 @@ PYTHON="${PYTHON:-python3}"
 command -v "$PYTHON" >/dev/null || { echo "Errore: $PYTHON non trovato (serve Python 3.9+)." >&2; exit 1; }
 "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))' || { echo "Errore: serve Python 3.9 o superiore." >&2; exit 1; }
 
-echo "[1/4] Ambiente virtuale: $VENV_DIR"
+echo "[1/5] Ambiente virtuale: $VENV_DIR"
 "$PYTHON" -m venv "$VENV_DIR"
 
-echo "[2/4] Dipendenze e Chromium"
+echo "[2/5] Dipendenze e Chromium"
 "$VENV_PY" -m pip install --quiet --upgrade pip
 "$VENV_PY" -m pip install --quiet -r "$REPO_DIR/requirements.txt"
 "$VENV_PY" -m playwright install chromium
 
-echo "[3/4] Skill: $SKILL_DIR"
+echo "[3/5] Skill: $SKILL_DIR"
 mkdir -p "$SKILL_DIR"
 cp -R "$REPO_DIR/skill/." "$SKILL_DIR/"
 # Launcher: usa il Python del .venv da qualsiasi cartella o istanza di Claude Code.
@@ -31,13 +31,22 @@ cp -R "$REPO_DIR/skill/." "$SKILL_DIR/"
 } > "$SKILL_DIR/run.sh"
 chmod +x "$SKILL_DIR/run.sh"
 
-echo "[4/4] Configurazione: $CONFIG_FILE"
+echo "[4/5] Configurazione: $CONFIG_FILE"
 mkdir -p "$CONFIG_DIR"
 if [ -e "$CONFIG_FILE" ]; then
   echo "      già presente, non modificata."
 else
   cp "$REPO_DIR/skill/config.example.json" "$CONFIG_FILE"
   echo "      creata da config.example.json."
+fi
+
+echo "[5/5] Barra di avanzamento (mod ad-library-progress)"
+if command -v claude >/dev/null \
+  && claude plugin marketplace add "$REPO_DIR" >/dev/null \
+  && claude plugin install ad-library-progress@ad-library-scout --scope user >/dev/null; then
+  echo "      installata: visibile dalla prossima sessione di Claude Code."
+else
+  echo "      non installata: la skill funziona comunque, ma senza barra." >&2
 fi
 
 cat <<MSG
