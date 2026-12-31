@@ -25,11 +25,11 @@ const STEPS = [
   'Applico i filtri',
   'Creo il report',
 ]
-// Peso di ogni passo nella barra e secondi tipici di ogni sua unità, da una ricerca reale.
-const WEIGHTS = [8, 18, 19, 4, 44, 5, 1, 1]
-const PACE = [15, 5, 50, 8, 9, 20, 1, 1]
+// Peso di ogni passo nella barra e secondi tipici di ogni sua unità, da ricerche reali.
+const WEIGHTS = [6, 14, 15, 28, 30, 5, 1, 1]
+const PACE = [15, 5, 50, 20, 9, 20, 1, 1]
 // Tra una fase e l'altra lavora Claude: il passo si ricava dallo stato.
-const CLAUDE_STEP: Record<string, number> = { da_leggere: 3, da_classificare: 6 }
+const CLAUDE_STEP: Record<string, number> = { da_leggere: 3, dettagli_da_leggere: 4, da_classificare: 6 }
 
 const CELLS = 24
 const EIGHTHS = ' ▏▎▍▌▋▊▉'
