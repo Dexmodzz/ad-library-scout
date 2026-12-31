@@ -66,6 +66,7 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 |---|---|
 | `--query` | Keyword o nicchia |
 | `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
+| `--import-ads` | Solo `real_browser`: crea i candidati dalle inserzioni trascritte in `ads.json` |
 | `--dry-run` | Dati fittizi, nessun browser |
 | `--check-only` | Con `--query`: apre la ricerca una sola volta e stampa URL, status HTTP e `output_dir`, senza raccolta |
 | `--config` | Usa un'altra config al posto di quella predefinita |
@@ -104,7 +105,20 @@ Modifica `~/.config/ad-library-scout/config.json`.
 | `delay_*_sec` | 5–14 | Pausa tra le azioni |
 | `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
 | `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
+| `browser_mode` | `playwright` | `playwright` (automatico) o `real_browser` (il tuo Brave, vedi sotto) |
 | `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
+
+## Modalità `real_browser`
+
+Con `"browser_mode": "real_browser"` lo script non usa Playwright: apre la ricerca nel tuo Brave, senza porte di debug né incognito.
+
+1. Tu scorri i risultati per circa 1-2 minuti; lo script fotografa la finestra 10 volte.
+2. Claude trascrive le inserzioni leggibili in `screens/<run>/ads.json`.
+3. `--import-ads` crea i candidati e apre in Brave le landing da fotografare.
+
+- **Screenshot:** su X11 servono `xprop`, `xdotool` e `maim` (o `scrot`), e viene fotografata solo la finestra di Brave. Su Wayland si usa `grim`, che riprende **tutto lo schermo**. Senza strumenti, gli screenshot si salvano a mano.
+- **Account:** è il tuo profilo Brave. Se hai fatto l'accesso a Facebook, le visite sono collegate al tuo account.
+- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio. Le schede aperte vanno chiuse a mano.
 
 ## Report
 
