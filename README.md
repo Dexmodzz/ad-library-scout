@@ -45,7 +45,7 @@ Apri Claude Code in qualsiasi cartella e scrivi:
 - **Primo avvio:** ti chiede solo come vuoi essere chiamato.
 - **Avvii successivi:** ti saluta e chiede cosa cercare.
 - **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEED IN BACKGROUND` (browser invisibile), `PROCEED WITH LIVE PREVIEW` (con anteprima dal vivo), `CHANGE KEYWORD`, `CANCEL`.
-- **Durante la ricerca:** barra, percentuale e `[passo/8]` nel terminale, senza altre domande fino al resoconto.
+- **Durante la ricerca:** righe di avanzamento in chat, in stile `dnf` (`[3/8] Apro la libreria  45% |█████...|`), senza altre domande fino al resoconto.
 
 Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.
 
@@ -68,6 +68,7 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 | `--query` | Keyword o nicchia |
 | `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
 | `--import-ads` | Solo `real_browser`: crea i candidati dalle inserzioni trascritte in `ads.json` |
+| `--watch` | Aspetta la prossima novità della ricerca in corso e stampa le righe di avanzamento |
 | `--dry-run` | Dati fittizi, nessun browser |
 | `--visual true` (o `--virt true`) | Mostra il display virtuale in una finestra di anteprima. Predefinito: `false` |
 | `--check-only` | Con `--query`: elenca browser, display, strumenti e pacchetti mancanti, senza aprire nulla. Con `playwright` fa invece una richiesta alla Ad Library e stampa lo status HTTP |
@@ -138,11 +139,15 @@ Un browser normale, con un profilo separato e vuoto, lavora su un display virtua
 
 In `output_dir` trovi:
 
-- `<data>-<keyword>.json` e `.md`: report finale con tipo di prodotto, coerenza, link, giorni attivi, landing, stato dei commenti e brief;
+- `<data>-<keyword>.json` e `.md`: report finale con la tabella dei prodotti idonei e quella degli scartati, ognuno con motivo e link, poi tipo di prodotto, coerenza, link, giorni attivi, landing, stato dei commenti e brief;
 - `<data>-<keyword>-raw.json`: raccolta grezza;
 - `candidates/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` e `classification.json`.
 
 `verification_scope` indica dove è stata cercata l'inserzione più vecchia: `inserzionista` (tra le inserzioni attive della pagina) o `solo_ricerca` (solo nei risultati).
+
+## Prodotti sempre nuovi
+
+Prima di scegliere, lo script legge i report precedenti in `output_dir` ed esclude le inserzioni e le pagine prodotto già mostrate. Se un venditore è già comparso, Claude confronta i prodotti e scarta quelli uguali. Una keyword ripetuta fa scorrere più risultati. Per ripartire da zero, sposta altrove i vecchi report `.json`.
 
 ## Limiti
 
