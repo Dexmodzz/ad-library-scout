@@ -27,14 +27,25 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
-## Messaggi di stato
+## Avanzamento in chat
 
-I passi sono 8: lo script mostra da solo barra, percentuale e `[n/8]` per i passi 1-4, 6 e 8. Tu scrivi una riga breve prima di iniziare i tuoi, nello stesso formato:
+L'utente non vede l'output dei comandi: vede solo ciò che scrivi. La barra va quindi riportata in chat, in stile `dnf`. I passi sono 8.
 
-- `[5/8] Leggo gli screenshot (N)`
-- `[7/8] Valuto N candidati: filtro oltre 14 giorni e punteggi`
+Per `--query` e `--import-ads`:
 
-Se sono molti, aggiungi un aggiornamento a metà (es. `[7/8] Valutati 8 candidati su 15`).
+1. avvia il comando in background;
+2. esegui `~/.claude/skills/ad-library-scout/run.sh --watch`: aspetta la prossima novità (al massimo 25 secondi) e stampa solo le righe nuove;
+3. riporta subito le righe `[n/8]` in chat, in un blocco di codice, identiche e senza commenti;
+4. finché stampa `STATO: in_corso`, ripeti dal punto 2, senza chiudere il turno. Con un altro stato la fase è finita: leggi l'output del comando in background e prosegui.
+
+Se `--watch` risponde `nessuna ricerca in corso`, controlla l'output del comando in background.
+
+I passi 5 e 7 li svolgi tu. Scrivi la riga quando inizi e, se il lavoro è lungo, anche a metà:
+
+```text
+[5/8] Leggo gli screenshot        0% |░░░░░░░░░░░░░░░░░░░░| 0/10
+[7/8] Valuto i candidati         50% |██████████░░░░░░░░░░| 8/15
+```
 
 ## Flusso
 
@@ -68,14 +79,14 @@ Mostra questo riepilogo. Se la config è stata modificata a mano, usa i suoi val
 
 Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Ricerca`, testo `Avvio la ricerca per "<keyword>"?` e queste opzioni, in quest'ordine:
 
-1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; nel terminale vedi l'avanzamento
+1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; in chat vedi l'avanzamento
 2. `PROCEED WITH LIVE PREVIEW`: come sopra, ma un riquadro mostra dal vivo cosa fa la skill
 3. `CHANGE KEYWORD`: scegli un'altra parola chiave
 4. `CANCEL`: chiudi la skill senza cercare
 
 Scrivi le etichette esattamente così, in inglese e in maiuscolo.
 
-- **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag. "Background" riguarda solo il browser: il comando va comunque avviato in primo piano, per mostrare la barra.
+- **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag. La barra in chat va mostrata comunque.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
 - **CHANGE KEYWORD:** chiedi di nuovo solo la keyword (passo 2, senza saluto), poi mostra il nuovo riepilogo e il menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
@@ -88,7 +99,7 @@ Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la
 Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
-2. Avvia in PRIMO PIANO, mai in background, con `timeout` 600000: così l'utente vede l'avanzamento nel terminale. Non filtrare e non reindirizzare l'output:
+2. Avvia in background e riporta l'avanzamento con `--watch` (vedi "Avanzamento in chat"):
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD'
@@ -114,13 +125,11 @@ Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
    - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Avvia, sempre in primo piano con `timeout` 600000, l'apertura delle landing (fino a 15, di solito 3-7 minuti):
+5. Avvia in background, sempre con `--watch`, l'apertura delle landing (fino a 15, di solito 3-7 minuti):
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --import-ads 'PERCORSO-raw.json'
 ```
-
-Se il comando supera i 10 minuti e passa in background, dillo e aspetta la notifica di fine: non avviarne un altro.
 
 6. Vai al passo 5. `landing_text.txt` non esiste. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
 
@@ -156,6 +165,8 @@ Poi scrivi `candidates/<id>/classification.json`:
 
 ```json
 {
+  "product_name": "Collana con nome personalizzato",
+  "already_shown": false,
   "keyword_relevance": 85,
   "is_small_or_mid_store": true,
   "product_type": "physical",
@@ -164,6 +175,8 @@ Poi scrivi `candidates/<id>/classification.json`:
 }
 ```
 
+- **`product_name`**: nome breve e concreto di ciò che si vende, non lo slogan dell'inserzione ("50% OFF" non è un nome).
+- **`already_shown`**: i prodotti devono essere sempre nuovi. Lo script scarta già da solo le inserzioni e le landing identiche a quelle dei report precedenti. Se in `meta.json` la lista `previous_products` non è vuota, lo stesso venditore ti ha già dato un prodotto: confronta nome, testo e immagini e metti `true` se è lo stesso prodotto, anche con titolo, colore o offerta diversi; `false` se è davvero un altro. Metti `true` anche per i doppioni dentro la stessa ricerca, tenendo solo il candidato migliore. Spiega il confronto in `reason_keep_or_drop`.
 - **`keyword_relevance`** (intero 0-100): coerenza reale tra il prodotto venduto e la keyword. Conta cosa si vende, non la presenza della parola nel testo. 90-100 = è proprio quel prodotto; 65-89 = variante o prodotto della stessa nicchia; sotto 65 = solo affine o fuori tema.
 - **`is_small_or_mid_store`**: `true` per piccoli e medi e-commerce, store di nicchia, creator indipendenti. `false` per grandi aziende, catene, marketplace giganti (Amazon, Walmart, Target, ecc.), banche, assicurazioni, agenzie, cliniche, cataloghi generici. `page_like_count` è solo un indizio.
 - **`product_type`**: `"physical"`, `"digital"` oppure `"other"` (servizi, consulenze, app gratuite, eventi, altro).
@@ -183,15 +196,21 @@ Quando tutti i candidati hanno la classificazione:
 ~/.claude/skills/ad-library-scout/run.sh --finalize 'PERCORSO-raw.json'
 ```
 
-Lo script scarta i candidati con `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65 o inserzione più vecchia attiva da 14 giorni o meno. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
+Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65 o inserzione più vecchia attiva da 14 giorni o meno. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
 
 ### 7. Consegna
 
-Leggi il report JSON finale e presenta SOLO i suoi prodotti. Per ognuno indica: tipo (**fisico** `physical` o **digitale** `digital`), nome, inserzionista, coerenza, motivo, giorni attivi, piattaforme, landing, link Ad Library e stato commenti. Poi indica i percorsi dei file.
+Leggi il report JSON finale e presenta, in quest'ordine:
+
+1. **Prodotti idonei** (`products`): solo questi, con i dettagli indicati sotto.
+2. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`) e link all'inserzione. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file.
+3. **File:** percorsi completi del report Markdown, che contiene le due tabelle con tutti i link, e del JSON.
+
+Per ogni prodotto idoneo indica: tipo (**fisico** `physical` o **digitale** `digital`), nome, inserzionista, coerenza, motivo, giorni attivi, piattaforme, landing, link Ad Library e stato commenti. Poi indica i percorsi dei file.
 
 - `comments_status: "da_verificare_commenti"`: la Ad Library non mostra i commenti. Dai il link diretto e invita a controllare a mano la soglia `min_comments`. Non inventare mai un numero di commenti.
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
-- Meno di 5 prodotti: dillo e riporta le cause in `dropped`, senza riempire i posti vuoti.
+- Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", suggerisci una keyword diversa.
 
 ## Sicurezza
 

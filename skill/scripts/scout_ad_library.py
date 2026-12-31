@@ -47,8 +47,10 @@ BROWSER_MODES = ("playwright", "real_browser")
 SEARCH_SHOTS, SEARCH_SHOTS_SMALL = 10, 18  # schermo alto, schermo basso
 HIDDEN_SCREEN, VISUAL_SCREEN, CAGE_SCREEN = (1600, 1800), (1280, 800), (1280, 720)
 PROFILES_DIR = Path("~/.local/share/ad-library-scout").expanduser()
-# 1 ambiente, 2 display, 3 apertura, 4 scroll, 5 lettura (Claude), 6 landing, 7 punteggi (Claude), 8 report
-TOTAL_STEPS = 8
+STEPS = ("Preparo l'ambiente", "Avvio lo schermo virtuale", "Apro la libreria", "Scorro i risultati",
+         "Leggo gli screenshot", "Apro le landing", "Valuto i candidati", "Creo il report")  # 5 e 7 li svolge Claude
+TOTAL_STEPS = len(STEPS)
+WATCH_SEC = 25  # attesa massima di --watch prima di mostrare di nuovo il passo in corso
 HEARTBEAT_SEC = 5
 
 # nome, famiglia, comandi: in ordine di preferenza.
@@ -380,6 +382,54 @@ def rank_candidates(ads: list[dict], query: str, today: date) -> list[dict]:
     return sorted(candidates, key=lambda c: c["score"], reverse=True)
 
 
+def load_history(output_dir: Path, run_id: str) -> list[dict]:
+    """Prodotti già mostrati nei report delle ricerche precedenti (esclusi i dry-run)."""
+    shown = []
+    for path in sorted(output_dir.glob("*.json")):
+        if path.name.endswith("-raw.json") or path.stem == run_id:
+            continue
+        try:
+            report = read_json(path)
+            if report.get("dry_run") is False:
+                shown += [{**{k: p[k] for k in ("ad_id", "product_name", "advertiser", "landing_url", "ad_library_url")},
+                           "query": report["query"], "date": report["generated_at"][:10], "run_id": report["run_id"]} for p in report["products"]]
+        except (ConfigError, KeyError, TypeError) as exc:
+            log(f"Avviso: report precedente ignorato, {path.name}: {exc}")
+    return shown
+
+
+def _landing_key(url: str) -> tuple[str, str]:
+    parts = urlsplit(url)
+    return (parts.hostname or "").lower().removeprefix("www."), parts.path.rstrip("/").lower()
+
+
+def split_seen(ads: list[dict], history: list[dict]) -> tuple[list[dict], list[tuple[dict, dict]]]:
+    """Separa le inserzioni nuove da quelle che portano a un prodotto già mostrato con certezza."""
+    ids = {p["ad_id"]: p for p in history}
+    pages = {key: p for p in history if (key := _landing_key(p["landing_url"]))[1]}  # la sola home non basta
+    fresh, seen = [], []
+    for ad in ads:
+        match = ids.get(ad["ad_id"]) or pages.get(_landing_key(ad["landing_url"]))
+        if match:
+            seen.append((ad, match))
+        else:
+            fresh.append(ad)
+    return fresh, seen
+
+
+def same_seller(record: dict, history: list[dict]) -> list[dict]:
+    """Prodotti già mostrati dello stesso venditore: decide Claude se è lo stesso prodotto."""
+    host = _landing_key(record["ad_landing_url"])[0]
+    return [p for p in history if p["advertiser"].lower() == record["page_name"].lower()
+            or (host and host == _landing_key(p["landing_url"])[0])]
+
+
+def excluded_row(ad: dict, cause: str, reason: str) -> dict:
+    return {"product_name": " ".join(ad["title"].split()) or f"Prodotto di {ad['page_name']}",
+            "advertiser": ad["page_name"], "ad_library_url": ad_url(ad["ad_id"]), "landing_url": ad["landing_url"],
+            "cause": cause, "reason": reason}
+
+
 def age_fields(ads: list[dict], verified: bool, cfg: dict, today: date) -> dict:
     """Inserzione attiva più vecchia dell'inserzionista tra quelle lette."""
     pool = {a["ad_id"]: a for a in ads}
@@ -439,9 +489,17 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     report["ads_scanned"] = len(ads)
     small = [ad for ad in ads if not host_in(ad["landing_url"], GIANT_HOSTS)]
     report["ads_excluded_marketplaces"] = len(ads) - len(small)
-    ranked = rank_candidates(small, query, today)
+    history = [] if report["dry_run"] else load_history(output_dir, report["run_id"])
+    fresh, seen = split_seen(small, history)
+    report["excluded"] = [excluded_row(ad, "marketplace o grande catena", "venduto su un marketplace")
+                          for ad in ads if host_in(ad["landing_url"], GIANT_HOSTS)]
+    report["excluded"] += [excluded_row(ad, "già mostrato", f"nella ricerca \"{p['query']}\" del {p['date']}")
+                           for ad, p in seen]
+    ranked = rank_candidates(fresh, query, today)
     report["advertisers_found"] = len(ranked)
     candidates = ranked[:cfg["max_candidates"]]
+    report["excluded"] += [excluded_row(c["sample"], "non valutato", f"oltre i primi {len(candidates)} candidati")
+                           for c in ranked[len(candidates):]]
     log(f"Trovate {len(ads)} inserzioni di {len(ranked)} inserzionisti. Candidati grezzi: {len(candidates)}.")
 
     def save(record: dict) -> None:
@@ -450,6 +508,7 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     # Le schede si fotografano subito, finché la pagina dei risultati è aperta.
     for candidate in candidates:
         record = new_record(candidate, cfg, today, report)
+        record["previous_products"] = same_seller(record, history)
         folder = output_dir / "candidates" / record["id"]
         prepare_folder(folder)
         report["candidates"].append(record)
@@ -494,6 +553,10 @@ def read_classification(path: Path) -> dict:
             raise ConfigError(f"{path}: '{key}' deve essere true o false")
     if data.get("product_type") not in PRODUCT_TYPES:
         raise ConfigError(f"{path}: 'product_type' deve essere uno tra {', '.join(PRODUCT_TYPES)}")
+    if type(data.get("already_shown", False)) is not bool:
+        raise ConfigError(f"{path}: 'already_shown' deve essere true o false")
+    if not isinstance(data.get("product_name", ""), str):
+        raise ConfigError(f"{path}: 'product_name' deve essere un testo")
     reason = data.get("reason_keep_or_drop")
     if not isinstance(reason, str) or not reason.strip():
         raise ConfigError(f"{path}: 'reason_keep_or_drop' non può essere vuoto")
@@ -501,6 +564,8 @@ def read_classification(path: Path) -> dict:
 
 
 def drop_cause(record: dict, verdict: dict, filters: dict) -> str | None:
+    if verdict.get("already_shown"):
+        return "già mostrato o doppione"
     if not record["days_active"] > filters["min_age_days"]:
         return "inserzione troppo recente"
     if not verdict["is_small_or_mid_store"]:
@@ -529,7 +594,9 @@ def finalize(raw_path: Path) -> int:
         try:
             if read_json(folder / "meta.json").get("run_id") != raw["run_id"]:
                 raise ConfigError(f"{folder}: sovrascritta da una ricerca più recente, ripeti la ricerca")
-            verdicts[record["id"]] = read_classification(folder / "classification.json")
+            verdict = verdicts[record["id"]] = read_classification(folder / "classification.json")
+            if record.get("previous_products") and "already_shown" not in verdict:
+                raise ConfigError(f"{folder}: manca 'already_shown', confronta con 'previous_products' in meta.json")
         except ConfigError as exc:
             problems.append(str(exc))
     if problems:
@@ -537,17 +604,21 @@ def finalize(raw_path: Path) -> int:
 
     progress = Progress(progress_path(raw_path.parent, raw["run_id"]))
     progress.state["screenshots_count"] = len(raw.get("screenshots", []))
-    progress.update(f"Filtro e ordino {len(verdicts)} candidati", TOTAL_STEPS, "selezione")
-    filters, dropped, kept = raw["filters"], {}, []
+    progress.resume(TOTAL_STEPS, "selezione")
+    progress.update(f"filtro e ordino {len(verdicts)} candidati")
+    filters, dropped, kept, discarded = raw["filters"], {}, [], []
     for record in raw["candidates"]:
         verdict = verdicts[record["id"]]
         cause = drop_cause(record, verdict, filters)
         if cause:
             dropped[cause] = dropped.get(cause, 0) + 1
+            discarded.append(discarded_row(record, verdict, cause))
         else:
             kept.append((record, verdict))
     kept.sort(key=lambda item: (item[1]["keyword_relevance"], item[0]["days_active"]), reverse=True)
     best = kept[:filters["target_ads"]]
+    discarded = [discarded_row(record, verdict, f"idoneo, ma oltre i primi {len(best)}")
+                 for record, verdict in kept[len(best):]] + discarded + raw.get("excluded", [])
 
     report = {k: raw[k] for k in ("run_id", "query", "dry_run", "stop_reason", "generated_at", "search_url",
                                   "filters", "ads_scanned", "ads_excluded_marketplaces")}
@@ -560,19 +631,31 @@ def finalize(raw_path: Path) -> int:
             build_product(rank, record, verdict, raw_path.parent, filters)
             for rank, (record, verdict) in enumerate(best, 1)
         ],
+        "discarded": discarded,
     })
     json_path, md_path = (raw_path.parent / f"{raw['run_id']}{ext}" for ext in (".json", ".md"))
     write_atomic(json_path, to_json(report))
     write_atomic(md_path, render_markdown(report))
 
-    progress.update(f"Report pronto: {len(best)} prodotti", done=1, status=report["status"])
+    progress.update(f"{len(best)} prodotti idonei, {len(discarded)} scartati", done=1, status=report["status"])
     print(f"Stato: {report['status']}" + (" (DRY-RUN, dati fittizi)" if report["dry_run"] else ""))
     print(f"Prodotti: {len(best)}/{filters['target_ads']} (validi: {len(kept)}, classificati: {len(verdicts)})")
     for p in report["products"]:
         print(f"  {p['rank']}. [{p['product_type']}] {p['product_name']} | {p['advertiser']} | "
               f"coerenza {p['keyword_relevance']} | {p['days_active']} giorni")
+    print(f"Scartati: {len(discarded)} (motivi e link nel report)")
     print(f"JSON: {json_path}\nMarkdown: {md_path}")
     return EXIT_OK
+
+
+def product_name(record: dict, verdict: dict) -> str:
+    return " ".join((verdict.get("product_name") or record["title"]).split()) or f"Prodotto di {record['page_name']}"
+
+
+def discarded_row(record: dict, verdict: dict, cause: str) -> dict:
+    return {"product_name": product_name(record, verdict), "advertiser": record["page_name"],
+            "ad_library_url": record["ad_library_url"], "landing_url": record["landing_url"], "cause": cause,
+            "reason": " ".join(verdict["reason_keep_or_drop"].split())}
 
 
 def build_product(rank: int, record: dict, verdict: dict, output_dir: Path, filters: dict) -> dict:
@@ -583,7 +666,7 @@ def build_product(rank: int, record: dict, verdict: dict, output_dir: Path, filt
     product = {
         "rank": rank,
         "product_type": verdict["product_type"],
-        "product_name": " ".join(record["title"].split()) or f"Prodotto di {record['page_name']}",
+        "product_name": product_name(record, verdict),
         "advertiser": record["page_name"],
         "keyword_relevance": verdict["keyword_relevance"],
         "reason": " ".join(verdict["reason_keep_or_drop"].split()),
@@ -1015,16 +1098,36 @@ class BrowserSource:
 
 # ------------------------------------------------------------------- avanzamento
 
+def step_row(step: int, percent: int, seconds: float, detail: str = "") -> str:
+    """Riga in stile gestore di pacchetti: [3/8] Apro la libreria  45% |█████░░░| 00m12s."""
+    bar = "█" * (percent // 5) + "░" * (20 - percent // 5)
+    row = f"[{step}/{TOTAL_STEPS}] {STEPS[step - 1]:<26}{percent:3d}% |{bar}| {int(seconds) // 60:02d}m{int(seconds) % 60:02d}s"
+    return f"{row}  {detail}".rstrip()
+
+
 class Progress:
-    """Log con orario su stdout, progress.json aggiornato e heartbeat nelle attese lunghe."""
+    """Righe di avanzamento su stdout, progress.json aggiornato e heartbeat nelle attese lunghe."""
 
     def __init__(self, path: Path):
         self.path = path
-        self.state = {"phase": "avvio", "step": 0, "total_steps": TOTAL_STEPS, "detail": "", "percent": 0, "screenshots_count": 0,
-                      "updated_at": "", "status": "in_corso"}
+        self.state = {"phase": "avvio", "step": 0, "total_steps": TOTAL_STEPS, "detail": "", "percent": 0,
+                      "step_percent": 0, "screenshots_count": 0, "updated_at": "", "status": "in_corso",
+                      "started": time.time(), "completed": []}
         self.lock = threading.Lock()
         self.stop = threading.Event()
-        self.last = self.since = time.monotonic()
+        self.last = time.monotonic()
+
+    def resume(self, step: int, phase: str) -> None:
+        """Continua una ricerca già iniziata: il passo prima di `step` lo ha appena svolto Claude."""
+        try:
+            before = read_json(self.path)
+            completed, ended = list(before["completed"]), datetime.fromisoformat(before["updated_at"]).timestamp()
+        except (ConfigError, KeyError, ValueError, TypeError):
+            completed, ended = [], time.time()
+        completed = [row for row in completed if row["step"] < step - 1]
+        completed.append({"step": step - 1, "seconds": time.time() - ended, "detail": ""})
+        print(step_row(step - 1, 100, time.time() - ended), flush=True)
+        self.state.update(completed=completed, step=step, phase=phase, started=time.time())
 
     def __enter__(self):
         threading.Thread(target=self._beat, daemon=True).start()
@@ -1033,37 +1136,77 @@ class Progress:
     def __exit__(self, *_) -> None:
         self.stop.set()
 
-    def _emit(self, line: str) -> None:
-        now = datetime.now().astimezone()
-        self.state["updated_at"] = now.isoformat(timespec="seconds")
-        percent = self.state["percent"]
-        bar = "█" * (percent // 5) + "░" * (20 - percent // 5)
-        print(f"{bar} {percent:3d}% [{self.state['step']}/{TOTAL_STEPS}] {line}  ({now:%H:%M:%S})", flush=True)
+    def _emit(self) -> None:
+        state = self.state
+        state["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        state["percent"] = int(100 * (max(0, state["step"] - 1) + state["step_percent"] / 100) / TOTAL_STEPS)
+        if state["step"]:
+            print(step_row(state["step"], state["step_percent"], time.time() - state["started"], state["detail"]),
+                  flush=True)
         try:
-            write_atomic(self.path, to_json(self.state))
+            write_atomic(self.path, to_json(state))
         except OSError as exc:
             log(f"Avviso: {self.path} non aggiornato: {exc}")
 
     def _beat(self) -> None:
         while not self.stop.wait(1):
             with self.lock:
-                idle = time.monotonic() - self.last
-                if idle >= HEARTBEAT_SEC and not self.stop.is_set():
+                if time.monotonic() - self.last >= HEARTBEAT_SEC and not self.stop.is_set():
                     self.last = time.monotonic()
-                    self._emit(f"{self.state['detail']} ... in corso da {time.monotonic() - self.since:.0f}s")
+                    self._emit()
+
+    def _close_step(self) -> None:
+        state = self.state
+        if state["step"] and all(row["step"] != state["step"] for row in state["completed"]):
+            state["completed"].append({"step": state["step"], "seconds": time.time() - state["started"],
+                                       "detail": state["detail"]})
 
     def update(self, detail: str, step: int | None = None, phase: str | None = None, done: float | None = None,
                **state) -> None:
         """`done` è la quota completata del passo corrente, da 0 a 1."""
         with self.lock:
-            self.last = self.since = time.monotonic()
+            self.last = time.monotonic()
+            if step is not None and step != self.state["step"]:
+                self._close_step()
+                self.state.update(step=step, phase=phase, started=time.time(), step_percent=0)
             self.state.update(detail=detail, **state)
-            if step is not None:
-                self.state.update(step=step, phase=phase)
-                done = done or 0
             if done is not None:
-                self.state["percent"] = int(100 * (self.state["step"] - 1 + done) / TOTAL_STEPS)
-            self._emit(detail)
+                self.state["step_percent"] = int(100 * done)
+                if done >= 1:
+                    self._close_step()
+            self._emit()
+
+
+def watch(output_dir: Path) -> int:
+    """Aspetta la prossima novità della ricerca in corso e stampa solo le righe nuove, da mostrare in chat."""
+    deadline = time.monotonic() + WATCH_SEC
+    while True:
+        state, path = {}, None
+        for path in sorted((output_dir / "screens").glob("*/progress.json"), key=lambda f: f.stat().st_mtime)[-1:]:
+            if time.time() - path.stat().st_mtime < 60:
+                state = read_json(path)
+        cursor = path.with_name("watch.json") if path else None
+        shown = read_json(cursor) if cursor and cursor.exists() else {"step": 0, "final": None}
+        if state and state["updated_at"] != shown["final"]:  # una fase già annunciata come finita non si ripete
+            seen = shown["step"]
+            fresh = [row for row in state["completed"] if row["step"] > seen]
+            running = state["status"] == "in_corso"
+            if fresh or not running or time.monotonic() >= deadline:
+                for row in fresh:
+                    print(step_row(row["step"], 100, row["seconds"], row["detail"]))
+                write_atomic(cursor, to_json({"step": fresh[-1]["step"] if fresh else seen,
+                                              "final": None if running else state["updated_at"]}))
+                if running and state["step"] and all(r["step"] != state["step"] for r in state["completed"]):
+                    print(step_row(state["step"], state["step_percent"], time.time() - state["started"],
+                                   state["detail"]))
+                print(f"STATO: {state['status']} (totale {state['percent']}%)")
+                if not running and state["status"] not in ("da_leggere", "da_classificare", "completato"):
+                    print(f"DETTAGLIO: {state['detail']}")
+                return EXIT_OK
+        elif time.monotonic() >= deadline:
+            print("STATO: nessuna ricerca in corso")
+            return EXIT_ERROR
+        time.sleep(0.5)
 
 
 def progress_path(output_dir: Path, run_id: str) -> Path:
@@ -1309,7 +1452,7 @@ class RealBrowserSource:
         # Se il comando viene fermato, __exit__ deve comunque chiudere browser e display.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         self.numbered = self.progress.state["step"] < 2  # nella fase delle landing i passi 1 e 2 sono già fatti
-        self.progress.update("Controllo browser, display e strumenti", *((1, "ambiente") if self.numbered else ()))
+        self.progress.update("browser, display e strumenti", *((1, "ambiente") if self.numbered else ()))
         self.plan = ensure_environment(self.cfg, self.visual, self.progress)
         try:
             self._start_display()
@@ -1465,7 +1608,7 @@ class RealBrowserSource:
 
     def landing(self, url: str, folder: Path, record: dict) -> None:
         number, total = self.position
-        self.progress.update(f"Apro la landing {number}/{total}: {urlsplit(url).hostname}", done=(number - 1) / total)
+        self.progress.update(f"{number}/{total} {urlsplit(url).hostname}", done=(number - 1) / total)
         self.open(url)
         path = folder / "landing_top.png"
         if self.shot(path):
@@ -1524,6 +1667,11 @@ def md_link(url: str) -> str:
     return f"<{clean}>" if clean else "non rilevata"
 
 
+def md_links(item: dict) -> str:
+    links = [("inserzione", item["ad_library_url"]), ("landing", item["landing_url"])]
+    return ", ".join(f"[{name}](<{re.sub(r'[<>|]|[^!-~]', '', url)}>)" for name, url in links if url)
+
+
 def render_markdown(report: dict) -> str:
     f = report["filters"]
     dropped = "; ".join(f"{cause}: {n}" for cause, n in report["dropped"].items()) or "nessuno"
@@ -1547,6 +1695,19 @@ def render_markdown(report: dict) -> str:
         lines += ["Nessun prodotto ha superato i controlli.", ""]
     elif len(report["products"]) < f["target_ads"]:
         lines += [f"Trovati {len(report['products'])} prodotti su {f['target_ads']} richiesti.", ""]
+    if report["products"]:
+        lines += ["## Prodotti idonei", "", "| # | Prodotto | Venditore | Perché | Link |", "|---|---|---|---|---|"]
+        lines += [f"| {p['rank']} | {md(p['product_name'])} | {md(p['advertiser'])} | {md(p['reason'])} | {md_links(p)} |"
+                  for p in report["products"]]
+        lines.append("")
+    lines += ["## Scartati", ""]
+    if report["discarded"]:
+        lines += ["| Prodotto | Venditore | Motivo | Link |", "|---|---|---|---|"]
+        lines += [f"| {md(d['product_name'])} | {md(d['advertiser'])} | **{md(d['cause'])}**: {md(d['reason'])} | "
+                  f"{md_links(d)} |" for d in report["discarded"]]
+    else:
+        lines.append("Nessuno.")
+    lines += ["", "# Schede dei prodotti idonei", ""]
     labels = {"physical": "FISICO (`physical`)", "digital": "DIGITALE (`digital`)"}
     for p in report["products"]:
         brief = p["brief"]
@@ -1650,15 +1811,17 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
     report.update(browser_mode="real_browser", visual=visual, screenshots=[])
     output_dir = Path(cfg["output_dir"]).expanduser().resolve()
     screens = output_dir / "screens" / report["run_id"]
-
+    # Keyword già cercata: scorre un po' di più per trovare prodotti nuovi.
+    repeated = {p["run_id"] for p in load_history(output_dir, report["run_id"]) if p["query"].lower() == query.lower()}
+    extra = 5 * min(len(repeated), 2)
     log(f"URL: {report['search_url']}")
 
     def job(progress: Progress) -> None:
         with RealBrowserSource(cfg, visual, progress) as source:
-            progress.update(f"Apro la libreria con {source.plan['browser'][0]}", 3, "apertura")
+            progress.update(f"con {source.plan['browser'][0]}", 3, "apertura")
             source.open(report["search_url"])
-            total = source.shots_wanted
-            progress.update("Scorro i risultati: puoi continuare a usare il PC", 4, "scroll")
+            total = source.shots_wanted + extra
+            progress.update("puoi continuare a usare il PC", 4, "scroll")
             for number in range(1, total + 1):
                 name = f"shot_{number:02d}.png"
                 if source.shot(screens / name):
@@ -1666,7 +1829,7 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
                     outcome = f"salvato {name}"
                 else:
                     outcome = "screenshot non riuscito"
-                progress.update(f"Scroll {number}/{total} - {outcome}", done=number / total,
+                progress.update(f"{number}/{total} {outcome}", done=number / total,
                                 screenshots_count=len(report["screenshots"]))
                 if number < total:
                     source.scroll()
@@ -1697,7 +1860,8 @@ def import_ads(cfg: dict, raw_path: Path, visual: bool) -> int:
             error = BlockedError(blocked)
             error.url = report["search_url"]
             raise error
-        progress.update(f"Creo i candidati da {len(ads)} inserzioni", 6, "landing")
+        progress.resume(6, "landing")
+        progress.update(f"{len(ads)} inserzioni trascritte")
         with RealBrowserSource(cfg, visual, progress) as source:
             source.ads, source.cards = ads, cards
             run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
@@ -1710,9 +1874,10 @@ def collect(report: dict, output_dir: Path, job) -> tuple[int, Path]:
     with Progress(progress_path(output_dir, report["run_id"])) as progress:
         progress.state["screenshots_count"] = len(report.get("screenshots", []))
         code = run_job(report, job, progress)
-        progress.update(f"Fase conclusa: {report['status']}"
-                        + (f" ({report['stop_reason']})" if report["stop_reason"] else ""),
-                        done=1 if code == EXIT_OK else None, status=report["status"])
+        if code == EXIT_OK:
+            progress.update(progress.state["detail"], done=1, status=report["status"])
+        else:
+            progress.update(f"{report['status']}: {report['stop_reason']}", status=report["status"])
 
     raw_path = output_dir / f"{report['run_id']}-raw.json"
     write_atomic(raw_path, to_json(report))
@@ -1785,10 +1950,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="controlla browser, display, strumenti e pacchetti mancanti, senza raccolta")
     parser.add_argument("--visual", "--virt", choices=("true", "false"), nargs="?", const="true", default="false",
                         help="true = mostra il display virtuale in una finestra di anteprima (predefinito: false)")
+    parser.add_argument("--watch", action="store_true",
+                        help="aspetta la prossima novità della ricerca in corso e stampa le righe di avanzamento")
     parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
     parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
     args = parser.parse_args(argv)
-    if args.set_name is None and args.finalize is None and args.import_ads is None and not (args.query or "").strip():
+    if args.set_name is None and args.finalize is None and args.import_ads is None and not args.watch and not (args.query or "").strip():
         parser.error("serve --query (oppure --import-ads, --finalize o --set-name)")
     if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None
                             or args.import_ads is not None):
@@ -1802,6 +1969,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.finalize is not None:
             return finalize(Path(args.finalize).expanduser().resolve())
         cfg = load_config(resolve_config_path(args.config))
+        if args.watch:
+            return watch(Path(cfg["output_dir"]).expanduser().resolve())
         if args.import_ads is not None:
             return import_ads(cfg, Path(args.import_ads).expanduser().resolve(), visual)
         no_display = sys.platform.startswith("linux") and not (
