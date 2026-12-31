@@ -1,0 +1,11 @@
+{
+  "name": "ad-library-scout",
+  "owner": { "name": "Dexmodzz" },
+  "plugins": [
+    {
+      "name": "ad-library-progress",
+      "source": "./mod",
+      "description": "Barra di avanzamento fissa sopra il prompt durante le ricerche di ad-library-scout"
+    }
+  ]
+}

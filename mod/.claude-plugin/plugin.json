@@ -1,0 +1,6 @@
+{
+  "name": "ad-library-progress",
+  "version": "0.1.0",
+  "description": "Barra di avanzamento fissa sopra il prompt durante le ricerche di ad-library-scout",
+  "types": "./types/index.d.ts"
+}
