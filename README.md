@@ -65,10 +65,15 @@ To remove it: `claude plugin uninstall ad-library-progress@ad-library-scout`.
 
 ### Building a site with Base44
 
-After the report you pick one of the products found, or `NONE`:
+After every report, even with no suitable products, a menu with two tabs opens:
+
+- **Idea:** your sentence and the keyword found from it, with `KEEP / RE-RUN`, `CHANGE PROJECT IDEA`, `CHANGE PROMPT / BRIEF` and `BACK TO START`.
+- **Product:** the products found and `NONE`, or a "no suitable products" notice with the options to search again or edit your texts.
+
+Then:
 
 - **A product:** the skill asks whether to build a Base44 site for it. If you confirm, it follows `skill/SITE_BUILDER.md`: you add style, price, language or a competitor link in your own words, and Claude, using the advertiser's site as inspiration (never the Facebook ad link), edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server).
-- **`NONE`:** the skill searches again, with the same keyword (`KEEP SAME KEYWORD`, only products you have not seen) or a new one (`CHANGE KEYWORD`), until you choose a product or stop with `DONE`.
+- **`NONE` with `KEEP / RE-RUN`:** the skill searches again with the same keyword and shows only products you have not seen.
 
 To go straight to the site without a search, type `/ad-library-scout --site` and describe what you want to build.
 

@@ -12,6 +12,8 @@ Stabilisci subito in quale caso sei, senza chiederlo:
 
 In tutti i casi l'ordine è: avviso, verifica MCP, piano, testo libero.
 
+I due tab `Idea` e `Product` stanno nel passo 8 di `SKILL.md`: qui non duplicarli. Nel caso A, quando l'utente vuole un altro prodotto, un'altra idea o annulla la conferma della sezione 4, torna a quei due tab, sempre entrambi, senza eliminare la cartella temporanea. Nella ripresa in una nuova finestra e nel caso B non ci sono: termina.
+
 ## Regole
 
 - Non modificare MAI file di configurazione dell'utente e non eseguire tu `claude mcp add`: il collegamento lo fa l'utente.
@@ -145,7 +147,9 @@ Con `YES` vai subito alla sezione 3. Con `NO` spiega che serve un piano Builder 
 
 Appena l'utente risponde, salva il suo testo parola per parola in `brief.txt`, come descritto in "Modifiche con popup" di `~/.claude/skills/ad-library-scout/SKILL.md` (stessa cartella temporanea della ricerca, oppure una nuova con `--site`). Se scrive solo `ok`, salva invece il brief che hai preparato tu.
 
-Scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu.
+**Brief già scritto:** se nel passo 8 l'utente ha modificato e inviato `brief.txt` dal popup, non chiederlo di nuovo: riassumilo in una riga e vai alla sezione 4. Se manca il sito di riferimento (`N/D`), chiedi solo quello, oppure `procedi`, e non sovrascrivere il brief. Una bozza preparata da te e mai inviata dall'utente non conta come brief già scritto.
+
+Altrimenti scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu.
 
 **Caso A**, con il prodotto già scelto:
 
@@ -181,7 +185,7 @@ Se l'utente incolla un link di Facebook o della Ad Library, spiega che mostra so
 
 1. **App:** mostra le app di `list_user_apps` in un menu (le 3 più recenti e `NEW APP`; le altre in elenco sopra). Con `NEW APP` usa `create_base44_app` con il brief, se disponibile, e aspetta la fine della creazione; altrimenti chiedi di creare un'app vuota su Base44 e di dirti il nome.
 2. **Lettura:** passa sempre l'`appId` scelto. Leggi la struttura con `list_directory`, poi `AGENTS.md` e il file delle route: `src/routes/` in un'app TanStack Start, `src/App.jsx` in un'app Vite. Non cambiare framework, router o file di configurazione della build.
-3. **Conferma:** riassumi in poche righe app, sito di riferimento (indirizzo, oppure "nessuno"), pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Riporta anche le ipotesi fatte su prezzo, stile e lingua. Menu: `PROCEED`, `CHANGE BRIEF`, `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla.
+3. **Conferma:** riassumi in poche righe app, sito di riferimento (indirizzo, oppure "nessuno"), pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Riporta anche le ipotesi fatte su prezzo, stile e lingua. Menu: `PROCEED`, `CHANGE BRIEF`, `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla. Con `CANCEL` nel caso A torna ai due tab; nella ripresa e nel caso B termina.
    - `CHANGE BRIEF`: apri il popup su `brief.txt` (`--mode multi --title 'Change brief'`), che accetta solo un testo davvero modificato. Con codice 0 riassumi in poche righe cosa cambia e prosegui subito dal punto 4, senza riaprire il menu; chiedi conferma solo se il nuovo brief sostituisce contenuti dell'app non elencati prima. Con 10 tieni il brief e riapri questo menu.
 4. **Checkpoint iniziale:** `create_checkpoint` con nome `Before ad-library-scout`. Se fallisce, non modificare nulla e riporta l'errore.
 5. **Modifiche:** `edit_file` per i file esistenti (`dry_run: true` se la modifica è delicata), `write_file` per quelli nuovi. Usa `overwrite: true` solo su file già letti e compresi nella conferma. Pagina minima: titolo con il beneficio, prodotto, prezzo, contenuto dell'offerta, domande frequenti e pulsante di acquisto. Finché Stripe non è attivo il pulsante non deve simulare un pagamento.
@@ -208,4 +212,4 @@ Dopo ogni aggiornamento scrivi:
 
 > Da attivare a mano in Base44: **Stripe** per i pagamenti e le **email** automatiche. L'app non è stata pubblicata: controlla l'anteprima e pubblicala da Base44 quando sei pronto.
 
-Ricorda infine il nome dell'app e, nel caso A, il percorso del report. Poi elimina la cartella temporanea con `edit_popup.py --clean`; fallo anche se il flusso termina prima (`CANCEL`, `NO` al piano) o prosegue in una nuova finestra.
+Ricorda infine il nome dell'app e, nel caso A, il percorso del report. Poi elimina la cartella temporanea con `edit_popup.py --clean`; fallo anche se il flusso termina prima (`NO` al piano, `CANCEL` quando non si torna ai due tab) o prosegue in una nuova finestra.

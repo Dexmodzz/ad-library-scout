@@ -277,16 +277,34 @@ Ogni ricerca crea file nuovi: non sovrascrivere, rinominare o cancellare mai i r
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
 - Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", suggerisci una keyword diversa.
 
-### 8. Scelta del prodotto
+### 8. Due tab: idea e prodotto
 
 Solo dopo una ricerca reale (non con `--dry-run`). Non nominare Base44 prima che l'utente abbia scelto un prodotto. Le domande di questo passo seguono la lingua dell'utente: in italiano sono identiche a quelle scritte qui. Le etichette restano in inglese.
 
-**a) Quale prodotto.** Con almeno un prodotto idoneo apri un menu con AskUserQuestion, header `Product`, domanda `Quale prodotto ti interessa?`. Voci, senza ripetizioni:
+**a) I due tab.** Dopo ogni report, con prodotti idonei o con zero, apri SEMPRE una sola chiamata AskUserQuestion con due domande a scelta singola, che l'utente vede come due tab: prima header `Idea`, poi header `Product`. Non unirle, non ometterne una e non aprirle in momenti diversi.
+
+**Tab 1, header `Idea`.** Domanda, con ritorni a capo reali:
+
+```text
+La tua idea: "<testo esatto di project_idea.txt>"
+Keyword usata: <keyword>
+
+Vuoi tenerla o cambiare qualcosa? (Per cambiare solo la keyword scrivi "keyword" nell'ultima voce)
+```
+
+Se la ricerca è partita da una keyword, `project_idea.txt` non esiste ancora: salvaci la keyword, così il popup ha un testo di partenza, e nella prima riga scrivi `La tua idea: non indicata, ricerca partita dalla keyword`. Voci, sempre queste quattro:
+
+1. `KEEP / RE-RUN`: Keep this idea; if you pick no product, search again for new ones
+2. `CHANGE PROJECT IDEA`: Rewrite your sentence and I will find a new keyword
+3. `CHANGE PROMPT / BRIEF`: Edit the instructions for your site
+4. `BACK TO START`: Go back to the first menu
+
+**Tab 2, header `Product`, con almeno un prodotto idoneo.** Domanda `Quale prodotto ti interessa?`. Voci, senza ripetizioni:
 
 1. i primi 3 prodotti, etichetta `<nome breve>` e descrizione `<digitale o fisico>, <venditore>`;
 2. per ultima, una sola volta, `NONE — Non mi interessa nessuno`.
 
-La voce libera (`Type something else`) e i numeri li aggiunge da solo AskUserQuestion: non crearli. Non scrivere `NONE` nella domanda e non ripetervi i prodotti già presenti come voci. Il menu accetta 4 voci: solo con 4 o 5 prodotti aggiungi alla domanda, con ritorni a capo reali, quelli rimasti fuori:
+Non scrivere `NONE` nella domanda e non ripetervi i prodotti già presenti come voci. Il tab accetta 4 voci: solo con 4 o 5 prodotti aggiungi alla domanda, con ritorni a capo reali, quelli rimasti fuori:
 
 ```text
 Quale prodotto ti interessa?
@@ -296,33 +314,52 @@ Altri prodotti, scrivi il nome o il numero della tabella:
 5. <nome> (<digitale o fisico>, <venditore>)
 ```
 
-- **Prodotto scelto**, dal menu oppure scritto nella voce libera con nome o numero della tabella: trova l'elemento corrispondente in `products` del report appena creato e vai al punto b. Se il testo può indicare più prodotti, chiedi quale. Se indica uno degli scartati, di' perché era stato scartato e usa quello solo se l'utente conferma.
-- **NONE:** vai al punto c.
-- **Menu chiuso o "basta":** ricorda il percorso del report e termina.
+**Tab 2, header `Product`, con zero prodotti idonei.** Domanda `Nessun prodotto idoneo per "<keyword>". Cosa vuoi fare?`. Voci:
 
-Con zero prodotti idonei salta il punto a e vai al punto c.
+1. `RE-RUN SEARCH`: Search again with the same keyword
+2. `CHANGE PROJECT IDEA`: Rewrite your sentence and I will find a new keyword
+3. `CHANGE PROMPT / BRIEF`: Edit the instructions for your site
+4. `DONE`: Finish here; the report stays saved
+
+La voce libera (`Type something else`) e i numeri li aggiunge da solo AskUserQuestion in entrambi i tab: non crearli.
+
+**Dopo un blocco di Meta (codice 3)** i due tab restano, ma non avviare nessuna ricerca: dillo nella domanda del tab 1 ("Meta ha bloccato la ricerca: riprova tra alcune ore"), togli `RE-RUN SEARCH` dal tab 2 e, se l'utente cambia idea o keyword, salva il testo senza cercare. I prodotti già raccolti si possono scegliere.
+
+**Come unire le due risposte.** Applica la prima riga che corrisponde:
+
+| Tab 1 `Idea` | Tab 2 `Product` | Cosa fare |
+|---|---|---|
+| qualsiasi | `DONE`, "basta" | Ricorda i percorsi dei report e termina |
+| `CHANGE PROJECT IDEA`, `BACK TO START` o "keyword" | un prodotto | Le due scelte si escludono: chiedi con un menu, header `Choice`, se usare il prodotto (`USE PRODUCT`) o cambiare ricerca (`NEW SEARCH`) |
+| `CHANGE PROMPT / BRIEF` | un prodotto | Modifica il brief, poi punto b con quel prodotto |
+| `KEEP / RE-RUN` o nessuna risposta | un prodotto | Punto b |
+| una voce che cambia qualcosa | `NONE`, `RE-RUN SEARCH` o nessuna risposta | Esegui l'azione del tab 1 |
+| `KEEP / RE-RUN` | `NONE` o `RE-RUN SEARCH` | Nuova ricerca con la stessa keyword |
+| una voce che cambia qualcosa | un'altra voce che cambia qualcosa | Se è la stessa, eseguila una volta; se sono diverse, prima il brief, poi l'altra |
+| `KEEP / RE-RUN` o nessuna risposta | una voce che cambia qualcosa | Esegui l'azione del tab 2 |
+| altri casi con una risposta mancante | | Riapri i due tab, senza avviare ricerche |
+
+Se l'utente chiude il menu (Esc), ricorda i percorsi dei report e termina.
+
+**Prodotto scelto**, dal tab oppure scritto nella voce libera con nome o numero della tabella: trova l'elemento corrispondente in `products` del report appena creato. Se il testo può indicare più prodotti, chiedi quale. Se indica uno degli scartati, di' perché era stato scartato e usa quello solo se l'utente conferma.
+
+**Azioni.** I testi si modificano sempre dal popup sul file di sessione (vedi "Modifiche con popup"). Con codice 10 riapri i due tab.
+
+- **Nuova ricerca con la stessa keyword:** rilancia subito il passo 4 nella stessa modalità (con o senza anteprima), senza riepilogo né altro menu. Lo script legge i report salvati, esclude i prodotti già mostrati e scorre più risultati; al passo 5 usa `already_shown` per lo stesso prodotto con un altro titolo.
+- **CHANGE PROJECT IDEA:** popup `multi` su `project_idea.txt`. Con codice 0 trova una nuova keyword, salvala in `keyword.txt` e torna al passo 3, con riepilogo e menu.
+- **CHANGE PROMPT / BRIEF:** popup `multi` su `brief.txt`. Se il file non esiste, prima salvaci una bozza breve: dal `brief` del prodotto scelto nel tab 2, altrimenti dall'idea. Con codice 0 conferma in una riga che il brief servirà per il sito e non cambia la ricerca, poi vai al punto b se c'è un prodotto scelto, altrimenti riapri i due tab.
+- **BACK TO START:** torna al menu del passo 2, senza nuovo saluto. Tieni report e cartella temporanea; i nuovi testi sovrascrivono i precedenti.
+- **"keyword" scritto nel tab 1:** popup `single` su `keyword.txt`. Con codice 0 avvia subito il passo 4 con la nuova keyword, nella stessa modalità. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro. Se scrive direttamente una nuova keyword, salvala e usala allo stesso modo; se scrive una nuova frase, trattala come CHANGE PROJECT IDEA già inviata.
+
+Dopo ogni nuova ricerca presenta il report (passo 7) e riapri i due tab, finché l'utente sceglie un prodotto o termina. Se la stessa keyword non dà più prodotti nuovi, dillo e consiglia di cambiarla. Non cancellare mai i report: servono a non riproporre gli stessi prodotti.
 
 **b) Conferma.** Menu con header `Site`, nome del prodotto nella prima riga della domanda e poi: `Vuoi creare il sito su Base44 per questo prodotto?`
 
 1. `YES`: Continue with this product
-2. `BACK TO LIST`: Choose another product
+2. `BACK TO LIST`: Go back to the two tabs, Idea and Product
 3. `DONE`: Finish here; the report stays saved
 
 Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` (caso A), passando il report (nome del file JSON senza `.json`), il `rank` e il `product_site_url` del prodotto. Per il sito si usa il `Link Sito Prodotto`, mai il link della Ad Library.
-
-**c) Altri prodotti.** Menu con header `Search again` e domanda `Te ne cerco altri? Vuoi mantenere la stessa keyword oppure la vuoi cambiare?`
-
-1. `KEEP SAME KEYWORD`: Search again for "<keyword>" and show only new products
-2. `CHANGE KEYWORD`: Enter another keyword
-3. `DONE`: Finish here; the report stays saved
-
-- **KEEP SAME KEYWORD:** rilancia subito il passo 4 con la stessa keyword e la stessa modalità (con o senza anteprima), senza riepilogo né altro menu. Lo script legge i report salvati, esclude i prodotti già mostrati e scorre più risultati; al passo 5 usa `already_shown` per lo stesso prodotto con un altro titolo.
-- **CHANGE KEYWORD:** apri il popup `single` su `keyword.txt` (vedi "Modifiche con popup"). Con codice 0 avvia subito il passo 4 con la nuova keyword, nella stessa modalità. Con 10 torna a questo menu. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
-- **DONE**, o menu chiuso: ricorda i percorsi dei report e termina.
-
-Dopo ogni nuova ricerca presenta il report (passo 7) e riparti dal punto a, finché l'utente sceglie un prodotto o termina. Se la stessa keyword non dà più prodotti nuovi, dillo e consiglia di cambiarla. Non cancellare mai i report: servono a non riproporre gli stessi prodotti.
-
-Se Meta ha bloccato la ricerca (codice 3) non offrire il punto c: vale la regola di aspettare alcune ore. I prodotti idonei già raccolti si possono comunque scegliere.
 
 ## Sicurezza
 
