@@ -29,41 +29,29 @@ Gli strumenti si chiamano `mcp__base44__<nome>`. Se non sono già caricati, cerc
 
 > **Collega Base44 a Claude Code (si fa una sola volta)**
 >
-> **Step 1 – In un nuovo terminale**, senza chiudere Claude Code: incolla questo comando e premi Invio.
+> **Step 1 – Scegli `OPEN TERMINAL & COPY`** nel menu qui sotto: si apre un terminale con questo comando già scritto.
 >
 > ```bash
-> claude mcp add --transport http base44 https://app.base44.com/mcp --scope user
+> claude mcp add --transport http base44 https://app.base44.com/mcp --scope user; claude mcp login base44
 > ```
 >
-> Cosa aspettarti: `Added HTTP MCP server base44 ... to user config`. Il server è registrato, ma il login non è ancora fatto.
+> **Step 2 – Nel terminale premi Invio.** Il comando registra Base44 e apre il browser: accedi, scegli il workspace e concedi anche i permessi di scrittura (sandbox), altrimenti posso leggere l'app ma non modificarla.
 >
-> **Step 2 – Qui in Claude Code:** chiudi il menu con Esc, digita `/mcp`, seleziona `base44` e avvia **Authenticate**. Se Base44 chiede i permessi, concedi anche quelli di scrittura (sandbox): senza, posso leggere l'app ma non modificarla.
->
-> Cosa aspettarti: si apre il browser con il login di Base44. Dopo l'accesso torna qui: `base44` risulta connesso.
->
-> **Step 3 – Solo dopo aver visto la conferma**, scrivi `fatto` oppure usa il menu qui sotto.
+> **Step 3 – Torna qui e scegli `MCP CONNECTED`:** controllo io il collegamento e proseguo.
 
-**b) Menu**, subito dopo, con AskUserQuestion e header `Base44`. Mentre il menu è aperto la guida può non essere visibile, quindi la domanda ripete comando e passi. Testo della domanda, da riportare intero e in colonna: ogni riga qui sotto è una riga anche nella domanda, con ritorni a capo reali (mai tutto di seguito e mai i caratteri `\n` scritti nel testo).
+**b) Menu**, subito dopo, con AskUserQuestion e header `Base44`. Testo della domanda, da riportare intero e in colonna: ogni riga qui sotto è una riga anche nella domanda, con ritorni a capo reali (mai tutto di seguito e mai i caratteri `\n` scritti nel testo). Non chiedere mai all'utente di digitare `/mcp`.
 
 ```text
 Base44 non è ancora collegato.
 
-1. In un nuovo terminale esegui:
-   claude mcp add --transport http base44 https://app.base44.com/mcp --scope user
-
-2. Qui in Claude Code:
-   - premi Esc per chiudere questo menu
-   - digita /mcp
-   - seleziona base44, poi Authenticate
-
-3. Quando risulta connesso scrivi "fatto".
-
-Hai già finito?
+1. Scegli OPEN TERMINAL & COPY
+2. Nel terminale premi Invio e accedi a Base44 nel browser
+3. Torna qui e scegli MCP CONNECTED: la verifica la faccio io
 ```
 
 Opzioni, in quest'ordine:
 
-1. `MCP CONNECTED`: I ran the command, signed in and base44 shows as connected
+1. `MCP CONNECTED`: I signed in; check the connection and continue
 2. `OPEN TERMINAL & COPY`: Open a new terminal with the command already typed; just press Enter
 3. `CANCEL`: Stop here; the report stays saved
 
@@ -71,16 +59,25 @@ La quarta voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non cre
 
 **c) Risposta:**
 
-- **MCP CONNECTED**, "fatto", "ok" o simili: ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui. Altrimenti di' cosa manca usando la tabella, poi ripeti guida e menu.
-- **OPEN TERMINAL & COPY:** esegui lo snippet qui sotto, riporta in una o due righe cosa è riuscito e riapri subito il menu, senza ripetere la guida. Se la copia non riesce, scrivi il comando in chat; se il terminale non si apre, chiedi di aprirlo a mano. Di' all'utente che nel nuovo terminale il comando è già scritto: deve solo premere Invio, poi tornare qui per lo Step 2. L'Invio lo preme sempre l'utente. Il comando è anche negli appunti, come riserva.
+- **MCP CONNECTED**, "fatto", "ok" o simili: fai la verifica automatica (punto d).
+- **OPEN TERMINAL & COPY:** esegui lo snippet qui sotto, riporta in una riga cosa è riuscito e riapri subito il menu, senza ripetere la guida. Se il terminale non si apre, scrivi il comando in chat e chiedi di eseguirlo in un terminale aperto a mano. L'Invio lo preme sempre l'utente.
 - **CANCEL:** scrivi il percorso del report e termina.
-- **Menu chiuso con Esc:** NON è un annullamento, l'utente sta scrivendo `/mcp`. Chiudi il turno senza altri menu e aspetta.
-- **Testo libero:** è una richiesta di aiuto o un errore incollato. Rispondi al problema con la tabella, poi ripeti guida e menu. Non eseguire tu il comando.
+- **Menu chiuso con Esc:** non è un annullamento. Di' che basta scrivere `fatto` per la verifica e aspetta.
+- **Testo libero:** è una richiesta di aiuto o un errore incollato. Rispondi con la tabella, poi riapri il menu.
 
-Snippet per `OPEN TERMINAL & COPY`, da eseguire così com'è. Scrive il comando nel terminale senza eseguirlo e non modifica file:
+**d) Verifica automatica**, senza chiedere nulla all'utente:
+
+1. Ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui con il piano.
+2. Altrimenti esegui `claude mcp get base44` e leggi lo stato:
+   - *non esiste* o *Needs authentication*: di' che manca la registrazione o il login e riapri il menu;
+   - *Connected*: il collegamento c'è, ma questa sessione era già aperta e non vede i nuovi strumenti. Dillo in una riga ed esegui lo snippet con `cmd='claude "/ad-library-scout --site"'` e `auto=yes`: si apre una nuova finestra di Claude Code che riparte da qui con l'ultimo report. Poi chiudi il turno dicendo di continuare lì; questa finestra può restare aperta.
+   - *altro errore*: riportalo e riapri il menu.
+
+Snippet. Con `auto=no` scrive il comando nel terminale senza eseguirlo; `auto=yes` serve solo per aprire la nuova sessione del punto d:
 
 ```bash
-cmd='claude mcp add --transport http base44 https://app.base44.com/mcp --scope user'
+cmd='claude mcp add --transport http base44 https://app.base44.com/mcp --scope user; claude mcp login base44'
+auto=no
 copied=no
 if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
   printf %s "$cmd" | wl-copy >/dev/null 2>&1 && copied=wl-copy
@@ -91,17 +88,25 @@ fi
 if [ "$copied" = no ] && command -v xsel >/dev/null; then
   printf %s "$cmd" | xsel -b -i >/dev/null 2>&1 && copied=xsel
 fi
-# Nel nuovo terminale il comando è già scritto, ma parte solo quando l'utente preme Invio.
-typed='echo "Premi Invio per collegare Base44 a Claude Code:"
-read -r -e -p "$ " -i "$1" line && eval "$line"
-echo; echo "Ora torna in Claude Code, digita /mcp, seleziona base44 e poi Authenticate."
+typed='line=$1
+if [ "$2" = yes ]; then
+  eval "$line"
+else
+  echo "Premi Invio per collegare Base44 e accedere dal browser:"
+  read -r -e -p "$ " -i "$1" line
+  if eval "$line"; then
+    printf "\nFatto. Torna in Claude Code e scegli MCP CONNECTED.\n"
+  else
+    printf "\nLogin non riuscito. Copia il messaggio qui sopra in Claude Code, nella voce Type something else.\n"
+  fi
+fi
 exec "${SHELL:-bash}"'
 opened=no
 for term in alacritty kitty ghostty gnome-terminal konsole xterm; do
   command -v "$term" >/dev/null || continue
   case $term in gnome-terminal) run=--;; *) run=-e;; esac
-  (cd "$HOME" && exec nohup env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
-    "$term" "$run" bash -c "$typed" bash "$cmd") >/dev/null 2>&1 &
+  nohup env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+    "$term" "$run" bash -c "$typed" bash "$cmd" "$auto" >/dev/null 2>&1 &
   pid=$!
   sleep 1
   # Ancora aperto, oppure uscito senza errori perché ha passato la finestra a un altro processo.
@@ -113,12 +118,10 @@ echo "terminale: $opened"
 
 | Cosa vede l'utente | Cosa fare |
 |---|---|
-| `MCP server base44 already exists` | Il server è già registrato: passa allo Step 2 |
-| `claude: command not found` | Il terminale non trova Claude Code: aprirne uno uguale a quello da cui è stato avviato, oppure usare il percorso stampato lì da `which claude` |
-| `base44` non compare in `/mcp` | La sessione aperta può non vedere un server appena aggiunto: digitare `/reload-plugins`. Se non basta, lasciare aperta questa finestra, avviare `claude` nel nuovo terminale e scrivere `/ad-library-scout --site`, che riparte da qui con lo stesso report |
-| `Needs authentication` | Manca il login: Step 2 |
-| Il browser non si apre | Copiare nel browser l'indirizzo mostrato da Claude Code |
-| Login rifiutato | Controllare di avere un piano Builder o superiore e il workspace giusto, poi ripetere lo Step 2 |
+| `MCP server base44 already exists` | Normale: il server era già registrato e il comando passa da solo al login |
+| `claude: command not found` | Il terminale non trova Claude Code: usare il percorso stampato da `which claude` nel terminale da cui è stato avviato |
+| Il browser non si apre | Aprire l'indirizzo mostrato nel terminale |
+| Login rifiutato | Controllare di avere un piano Builder o superiore e il workspace giusto, poi ripetere `OPEN TERMINAL & COPY` |
 
 **Piano:** se una risposta dell'MCP indica il piano, usala. Se non è leggibile, apri un menu con `YES` e `NO` e questa domanda:
 
@@ -154,7 +157,7 @@ Completa ciò che manca con il `brief` del prodotto e con ipotesi ragionevoli, e
 
 | Errore | Cosa fare |
 |---|---|
-| `NOT_AUTHORIZED` in scrittura | Manca `sandbox:write`: da `/mcp` l'utente rifà il login a `base44` e concede la sandbox |
+| `NOT_AUTHORIZED` in scrittura | Manca `sandbox:write`: esegui lo snippet della sezione 2 con `cmd='claude mcp logout base44; claude mcp login base44'` e `auto=no`; l'utente preme Invio, rifà il login e concede la sandbox. Poi ripeti la verifica automatica |
 | `BUILDER_BUSY` | L'editor di Base44 sta lavorando: aspetta e riprova poche volte, poi avvisa |
 | `COMMIT_FLUSH_PENDING` | Riprova il checkpoint dopo qualche secondo |
 | `RATE_LIMITED` | Rallenta |
