@@ -67,6 +67,7 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 | `--query` | Keyword o nicchia |
 | `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
 | `--dry-run` | Dati fittizi, nessun browser |
+| `--check-only` | Con `--query`: apre la ricerca una sola volta e stampa URL, status HTTP e `output_dir`, senza raccolta |
 | `--config` | Usa un'altra config al posto di quella predefinita |
 | `--headless` | Browser senza finestra (automatico su Linux senza display) |
 | `--set-name` | Salva il nome utente nella config |
@@ -103,6 +104,7 @@ Modifica `~/.config/ad-library-scout/config.json`.
 | `delay_*_sec` | 5–14 | Pausa tra le azioni |
 | `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
 | `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
+| `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
 
 ## Report
 
@@ -130,6 +132,8 @@ Lo script usa un solo browser e una sola tab, con pause casuali. Una raccolta co
 
 Se compare un captcha, un blocco temporaneo o un rate limit, lo script salva i risultati parziali e si ferma. Non tenta di aggirarlo: aspetta alcune ore prima di riprovare e non abbassare le pause.
 
+Con un HTTP 403, un captcha o una pagina di blocco, il file `-raw.json` riporta `status: "blocked_403"`, il motivo in `stop_reason` e la pagina rifiutata in `attempted_url`. I rate limit (HTTP 429) restano `interrotto_blocco`.
+
 I termini di Meta limitano la raccolta automatica di dati senza autorizzazione. Verifica i [termini](https://www.facebook.com/terms.php) prima dell'uso, che resta sotto la tua responsabilità. Usa i risultati come ricerca di mercato: non copiare testi, immagini o marchi altrui.
 
 ## Disinstallazione
@@ -137,7 +141,7 @@ I termini di Meta limitano la raccolta automatica di dati senza autorizzazione. 
 ```bash
 rm -rf ~/.claude/skills/ad-library-scout
 rm -rf ~/.config/ad-library-scout          # config
-rm -rf ~/.local/share/ad-library-scout     # report
+rm -rf ~/.local/share/ad-library-scout     # report e profilo del browser
 ```
 
 ## Licenza

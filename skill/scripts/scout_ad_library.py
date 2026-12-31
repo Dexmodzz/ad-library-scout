@@ -60,9 +60,14 @@ class ConfigError(Exception):
 
 
 class BlockedError(Exception):
-    """Meta ha mostrato captcha, blocco temporaneo o rate limit."""
+    """Meta ha risposto 403 o ha mostrato captcha, pagina di blocco o rate limit."""
 
     ads: list = []  # inserzioni lette nella pagina prima del blocco
+    url: str | None = None  # pagina che si stava aprendo
+
+    def __init__(self, message: str, status: str = "blocked_403"):
+        super().__init__(message)
+        self.status = status  # "interrotto_blocco" solo per i rate limit
 
 
 def log(message: str) -> None:
@@ -99,6 +104,8 @@ def load_config(path: Path) -> dict:
     for key in ("user_name", "country", "language", "active_status", "output_dir"):
         if not isinstance(cfg[key], str) or (key != "user_name" and not cfg[key].strip()):
             raise ConfigError(f"'{key}' deve essere un testo")
+    if not isinstance(cfg["user_data_dir"], str):
+        raise ConfigError("'user_data_dir' deve essere un testo (vuoto = profilo temporaneo)")
     platforms = cfg["platforms"]
     if not isinstance(platforms, list) or not platforms or not all(isinstance(p, str) for p in platforms):
         raise ConfigError("'platforms' deve essere una lista di testi non vuota")
@@ -744,6 +751,7 @@ class BrowserSource:
         self.headless = headless
         self.visits = 0
         self.responses: list = []
+        self.browser = None  # resta None con il profilo persistente
 
     def __enter__(self):
         try:
@@ -753,13 +761,20 @@ class BrowserSource:
         self.playwright_error = Error
         self.playwright = sync_playwright().start()
         try:
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
-            self.context = self.browser.new_context(
-                viewport={"width": 1366, "height": 768}, locale="en-US", accept_downloads=False)
-            self.page = self.context.new_page()
+            options = {"viewport": {"width": 1366, "height": 768}, "locale": "en-US", "accept_downloads": False}
+            if self.cfg["user_data_dir"].strip():
+                profile = Path(self.cfg["user_data_dir"].strip()).expanduser().resolve()
+                profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+                self.context = self.playwright.chromium.launch_persistent_context(
+                    str(profile), headless=self.headless, **options)
+                self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
+            else:
+                self.browser = self.playwright.chromium.launch(headless=self.headless)
+                self.context = self.browser.new_context(**options)
+                self.page = self.context.new_page()
         except BaseException as exc:
             self.playwright.stop()
-            if isinstance(exc, Error):
+            if isinstance(exc, (Error, OSError)):
                 raise ConfigError(f"impossibile avviare Chromium: {exc}") from exc
             raise
         self.page.on("response", self._on_response)
@@ -767,11 +782,21 @@ class BrowserSource:
 
     def __exit__(self, *_):
         try:
-            self.browser.close()
+            (self.browser or self.context).close()
         except self.playwright_error:
             pass
         finally:
             self.playwright.stop()
+
+    def check(self, url: str) -> tuple[int | None, str | None]:
+        """Apre la pagina una volta, senza pause né scroll: status HTTP ed eventuale blocco."""
+        response = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        try:
+            self._check_status(response)
+            self._check_blocked(has_ads=bool(self.page.evaluate(DOM_CARDS_JS)))
+        except BlockedError as exc:
+            return response and response.status, str(exc)
+        return response and response.status, None
 
     def search(self, url: str) -> list[dict]:
         return self._collect(url, SEARCH_SCROLLS)
@@ -845,20 +870,29 @@ class BrowserSource:
         self.visits += 1
         self.responses.clear()
         response = self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        self._pause()
-        self._dismiss_cookies()
 
         ads: dict[str, dict] = {}
         try:
-            self._read_page(response, ads, max_scrolls)
+            self._check_status(response)  # subito: su una pagina bloccata non si interagisce
+            self._pause()
+            self._dismiss_cookies()
+            self._read_page(ads, max_scrolls)
         except BlockedError as exc:
             exc.ads = list(ads.values())
+            exc.url = url
             raise
         return list(ads.values())
 
-    def _read_page(self, response, ads: dict, max_scrolls: int) -> None:
-        if response is not None and response.status in (403, 429):
-            raise BlockedError(f"risposta HTTP {response.status}")
+    @staticmethod
+    def _check_status(response) -> None:
+        if response is None:
+            return
+        if response.status == 403:
+            raise BlockedError("risposta HTTP 403")
+        if response.status == 429:
+            raise BlockedError("rate limit (HTTP 429)", "interrotto_blocco")
+
+    def _read_page(self, ads: dict, max_scrolls: int) -> None:
         self._harvest_embedded(ads)
         self._harvest(ads)
         idle = 0
@@ -891,14 +925,13 @@ class BrowserSource:
     def _harvest(self, ads: dict) -> None:
         pending, self.responses = self.responses, []
         for response in pending:
-            if response.status == 429:
-                raise BlockedError("rate limit (HTTP 429)")
+            self._check_status(response)
             try:
                 text = response.text()
             except self.playwright_error:
                 continue  # corpo non più disponibile: resta il piano B sul DOM
             if "ad_archive_id" not in text and "rate limit exceeded" in text.lower():
-                raise BlockedError("rate limit segnalato da Meta")
+                raise BlockedError("rate limit segnalato da Meta", "interrotto_blocco")
             self._add(ads, parse_json_payload(text))
         cards = self.page.evaluate(DOM_CARDS_JS)
         self._check_blocked(has_ads=bool(cards))
@@ -1016,6 +1049,7 @@ def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
         "stop_reason": None,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "search_url": build_search_url(cfg, query, today),
+        "attempted_url": None,  # in caso di blocco, la pagina rifiutata
         "filters": {
             **{k: cfg[k] for k in ("country", "language", "active_status", "platforms", "lookback_days",
                                    "target_ads", "min_age_days", "min_comments", "max_candidates",
@@ -1027,6 +1061,29 @@ def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
         "advertisers_found": 0,
         "candidates": [],
     }
+
+
+def check_only(cfg: dict, query: str, headless: bool) -> int:
+    """Diagnosi: una sola richiesta alla Ad Library, nessun file di raccolta."""
+    url = build_search_url(cfg, query, date.today())
+    print(f"URL: {url}")
+    print(f"Output: {Path(cfg['output_dir']).expanduser().resolve()}")
+    print(f"Profilo browser: {cfg['user_data_dir'].strip() or 'temporaneo'}", flush=True)
+    try:
+        with BrowserSource(cfg, headless) as source:
+            status, block = source.check(url)
+    except ConfigError:
+        raise
+    except KeyboardInterrupt:
+        return EXIT_INTERRUPTED
+    except Exception as exc:
+        log(f"Errore: {type(exc).__name__}: {exc}")
+        return EXIT_ERROR
+    print(f"Status HTTP: {status if status is not None else 'nessuna risposta'}")
+    print(f"Esito: {'BLOCCATO, ' + block if block else 'nessun blocco rilevato nella risposta iniziale'}")
+    if block:
+        return EXIT_BLOCKED
+    return EXIT_OK if status is not None and status < 400 else EXIT_ERROR
 
 
 def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
@@ -1045,7 +1102,7 @@ def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
     except ConfigError:
         raise
     except BlockedError as exc:
-        report.update(status="interrotto_blocco", stop_reason=str(exc))
+        report.update(status=exc.status, stop_reason=str(exc), attempted_url=exc.url)
         log(f"STOP: {exc}. Salvo i risultati parziali ed esco. Riprova tra alcune ore.")
         code = EXIT_BLOCKED
     except KeyboardInterrupt:
@@ -1075,11 +1132,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="crea il report finale da un file -raw.json già classificato")
     parser.add_argument("--config", help=f"config alternativa (predefinita: {DEFAULT_CONFIG})")
     parser.add_argument("--dry-run", action="store_true", help="prova la pipeline con dati fittizi, senza browser")
+    parser.add_argument("--check-only", action="store_true",
+                        help="apre una volta la ricerca e stampa URL, status HTTP e output_dir, senza raccolta")
     parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
     parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
     args = parser.parse_args(argv)
     if args.set_name is None and args.finalize is None and not (args.query or "").strip():
         parser.error("serve --query (oppure --finalize o --set-name)")
+    if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None):
+        parser.error("--check-only si usa solo con --query")
 
     try:
         if args.set_name is not None:
@@ -1090,7 +1151,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(resolve_config_path(args.config))
         no_display = sys.platform.startswith("linux") and not (
             os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-        return execute(cfg, args.query.strip(), args.dry_run, args.headless or no_display)
+        headless = args.headless or no_display
+        if args.check_only:
+            return check_only(cfg, args.query.strip(), headless)
+        return execute(cfg, args.query.strip(), args.dry_run, headless)
     except ConfigError as exc:
         log(f"Errore: {exc}")
         return EXIT_CONFIG

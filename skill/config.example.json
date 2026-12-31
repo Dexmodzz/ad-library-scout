@@ -14,5 +14,6 @@
   "delay_max_sec": 14,
   "pause_between_ads_min_sec": 18,
   "pause_between_ads_max_sec": 35,
-  "output_dir": "~/.local/share/ad-library-scout/output"
+  "output_dir": "~/.local/share/ad-library-scout/output",
+  "user_data_dir": "~/.local/share/ad-library-scout/browser-profile"
 }
