@@ -1,8 +1,16 @@
 # Site builder (Base44 via MCP)
 
-Modulo separato della skill `ad-library-scout`: crea o aggiorna su Base44 un sito per vendere un prodotto. Si usa solo quando l'utente sceglie `CREATE A SITE WITH BASE44` dopo il report, oppure avvia `/ad-library-scout --site`.
+Modulo separato della skill `ad-library-scout`: crea o aggiorna su Base44 un sito per vendere un prodotto. Si usa solo quando l'utente sceglie un prodotto dopo una ricerca e conferma di volere il sito, oppure avvia `/ad-library-scout --site`.
 
-**Ingresso:** il percorso del report JSON finale. Con `--site` usa il più recente nella cartella `output_dir`, esclusi i file `-raw.json` e `-dry-run.json`.
+## Ingresso
+
+Stabilisci subito in quale caso sei, senza chiederlo:
+
+- **Caso A, dopo una ricerca:** arrivi dal passo 8 di `SKILL.md` con un prodotto già scelto e confermato (`run_id` e `rank` del report). Non chiedere di nuovo quale prodotto.
+- **Caso A, ripresa:** `/ad-library-scout --site <run_id> <rank>`, usato dalla nuova finestra della sezione 2. Leggi `<output_dir>/<run_id>.json` e prendi l'elemento di `products` con quel `rank`. Se non lo trovi, dillo e segui il caso B.
+- **Caso B, ingresso diretto:** `/ad-library-scout --site` senza altro. Non mostrare liste di prodotti, non aprire i vecchi report e non proporre prodotti tuoi.
+
+In tutti i casi l'ordine è: avviso, verifica MCP, piano, testo libero.
 
 ## Regole
 
@@ -70,7 +78,7 @@ La quarta voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non cre
 1. Ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui con il piano.
 2. Altrimenti esegui `claude mcp get base44` e leggi lo stato:
    - *non esiste* o *Needs authentication*: di' che manca la registrazione o il login e riapri il menu;
-   - *Connected*: il collegamento c'è, ma questa sessione era già aperta e non vede i nuovi strumenti. Dillo in una riga ed esegui lo snippet con `cmd='claude "/ad-library-scout --site"'` e `auto=yes`: si apre una nuova finestra di Claude Code che riparte da qui con l'ultimo report. Poi chiudi il turno dicendo di continuare lì; questa finestra può restare aperta.
+   - *Connected*: il collegamento c'è, ma questa sessione era già aperta e non vede i nuovi strumenti. Dillo in una riga ed esegui lo snippet con `auto=yes` e `cmd='claude "/ad-library-scout --site"'`; nel caso A aggiungi il prodotto scelto, per esempio `cmd='claude "/ad-library-scout --site 20261231-095510-digital-planner 2"'`. Si apre una nuova finestra di Claude Code che riparte da qui. Poi chiudi il turno dicendo di continuare lì; questa finestra può restare aperta.
    - *altro errore*: riportalo e riapri il menu.
 
 Snippet. Con `auto=no` scrive il comando nel terminale senza eseguirlo; `auto=yes` serve solo per aprire la nuova sessione del punto d:
@@ -130,18 +138,30 @@ echo "terminale: $opened"
 1. `YES`: Builder or higher
 2. `NO`: Free plan, a lower plan or not sure
 
-Con `YES` vai subito alla sezione 3. Con `NO` spiega che serve un piano Builder o superiore (https://base44.com/pricing), ricorda dov'è il report e termina.
+Con `YES` vai subito alla sezione 3. Con `NO` spiega che serve un piano Builder o superiore (https://base44.com/pricing), nel caso A ricorda dov'è il report, e termina.
 
 ## 3. Brief
 
-Scrivi questo messaggio e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu, non elencare i prodotti del report e non proporne di tuoi.
+Scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu.
+
+**Caso A**, con il prodotto già scelto:
+
+> **Sito per: <nome del prodotto>**
+> Come lo vuoi? Scrivilo qui sotto con parole tue, in un solo messaggio. Puoi indicare:
+> - lo stile, il prezzo e la lingua del sito
+> - il link di un concorrente e cosa cambiare
+>
+> Se non hai preferenze scrivi `ok`: decido io e ti mostro tutto prima di iniziare.
+
+**Caso B:**
 
 > **Cosa vuoi creare?** Scrivilo qui sotto con parole tue, in un solo messaggio. Puoi indicare:
-> - un prodotto appena trovato nel report, oppure uno nuovo
+> - il prodotto che vuoi vendere
 > - lo stile, il prezzo e la lingua del sito
 > - il link di un concorrente e cosa cambiare
 
-- Apri il report solo se l'utente cita un suo prodotto: cerca quello in `products` e usa il suo `brief`. Se non lo trovi o i possibili sono più di uno, chiedi quale intende.
+- Nel caso A usa il prodotto scelto e il suo `brief` come base. Se l'utente scrive che vuole altro, segui lui.
+- Nel caso B apri un report solo se l'utente cita di sua iniziativa un prodotto trovato in passato.
 - Non fare altre domande sui dettagli mancanti: scegli ipotesi ragionevoli e dichiarale nella conferma della sezione 4. Chiedi un chiarimento solo se non si capisce cosa vendere.
 - Di un concorrente usa solo struttura e idee; se la pagina non si apre, chiedi una descrizione.
 
