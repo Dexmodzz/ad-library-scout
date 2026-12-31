@@ -105,20 +105,30 @@ Modifica `~/.config/ad-library-scout/config.json`.
 | `delay_*_sec` | 5–14 | Pausa tra le azioni |
 | `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
 | `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
-| `browser_mode` | `playwright` | `playwright` (automatico) o `real_browser` (il tuo Brave, vedi sotto) |
+| `browser_mode` | `playwright` | `playwright` (automatico) o `real_browser` (Brave, vedi sotto) |
+| `isolated_display` | `true` | Solo `real_browser`: Brave separato su uno schermo virtuale. `false` = il tuo Brave e il tuo schermo |
 | `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
 
 ## Modalità `real_browser`
 
-Con `"browser_mode": "real_browser"` lo script non usa Playwright: apre la ricerca nel tuo Brave, senza porte di debug né incognito.
+Con `"browser_mode": "real_browser"` lo script non usa Playwright: apre la ricerca in Brave, senza porte di debug né incognito.
 
-1. Tu scorri i risultati per circa 1-2 minuti; lo script fotografa la finestra 10 volte.
+Con `isolated_display: true` (predefinito) è un Brave separato, su uno schermo virtuale invisibile e con un profilo vuoto in `~/.local/share/ad-library-scout/brave-profile`. Puoi continuare a usare il PC e il tuo account Facebook non è coinvolto. Con Brave Origin, nel profilo separato viene scelta la versione gratuita per Linux. Servono `Xvfb`, `xdotool` e `maim` (o `scrot`); alla fine schermo e browser vengono chiusi.
+
+1. Lo script scorre i risultati e fotografa la finestra 10 volte, in circa 1-2 minuti.
 2. Claude trascrive le inserzioni leggibili in `screens/<run>/ads.json`.
 3. `--import-ads` crea i candidati e apre in Brave le landing da fotografare.
 
+Con `isolated_display: false` usa invece il tuo Brave e il tuo schermo:
+
+- **Mouse e tastiera:** non usarli durante la ricerca. Su Wayland lo scorrimento è manuale.
 - **Screenshot:** su X11 servono `xprop`, `xdotool` e `maim` (o `scrot`), e viene fotografata solo la finestra di Brave. Su Wayland si usa `grim`, che riprende **tutto lo schermo**. Senza strumenti, gli screenshot si salvano a mano.
 - **Account:** è il tuo profilo Brave. Se hai fatto l'accesso a Facebook, le visite sono collegate al tuo account.
-- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio. Le schede aperte vanno chiuse a mano.
+- **Schede:** quelle aperte vanno chiuse a mano.
+
+In entrambi i casi:
+
+- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio.
 
 ## Report
 

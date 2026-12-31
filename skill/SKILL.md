@@ -80,7 +80,7 @@ Al termine lo script stampa il percorso della raccolta grezza (`...-raw.json`) e
 
 Leggi `browser_mode` nella config. Se vale `real_browser`, il passo 4 cambia così (non con `--dry-run`):
 
-1. Dopo la conferma avvisa l'utente: si apre Brave; deve scorrere lentamente i risultati per 1-2 minuti e restare su quella scheda. Poi avvia `--query` in background come sopra.
+1. Dopo la conferma avvisa l'utente: lo script scorre da solo per 1-2 minuti. Con `isolated_display: true` (predefinito) tutto avviene su uno schermo virtuale: l'utente può continuare a usare il PC. Con `false` si apre il suo Brave e non deve usare mouse e tastiera. Chiedi di scorrere a mano solo se lo script segnala che lo scorrimento automatico non è riuscito. Poi avvia `--query` in background come sopra.
 2. Se lo script stampa `SCREENSHOT MANUALI`, chiedi all'utente di salvarli nella cartella indicata e aspetta.
 3. Leggi con Read ogni `search_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
 4. Scrivi `ads.json` nella stessa cartella:
@@ -100,9 +100,10 @@ Leggi `browser_mode` nella config. Se vale `real_browser`, il passo 4 cambia cos
 
    - Una voce per inserzione, senza duplicati. `ad_id` è il Library ID, `start_date` la data "Started running on".
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
+   - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto di Brave), non è un blocco di Meta: fermati e riporta il problema.
    - Ignora schede, notifiche o altri contenuti privati visibili.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Esegui in background `run.sh --import-ads 'PERCORSO-raw.json'`: apre in Brave una landing alla volta (fino a 15). Avvisa l'utente di non cambiare scheda.
+5. Esegui in background `run.sh --import-ads 'PERCORSO-raw.json'`: apre in Brave una landing alla volta (fino a 15). Solo con `isolated_display: false`, avvisa l'utente di non cambiare scheda.
 6. Vai al passo 5. `landing_text.txt` non esiste; se `landing_status` è `screenshot_manuale`, chiedi all'utente di salvare `landing_top.png` oppure giudica solo la scheda. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
 
 ### 5. Lettura e classificazione (obbligatorio)

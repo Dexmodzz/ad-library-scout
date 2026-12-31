@@ -21,6 +21,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -43,6 +44,9 @@ BROWSER_MODES = ("playwright", "real_browser")
 BRAVE_COMMANDS = ("brave-browser", "brave-browser-stable", "brave", "brave-origin-stable", "brave-origin")
 SEARCH_SHOTS = 10
 WINDOW_TRIES = 20
+ISOLATED_SCREEN = (1600, 1800)
+ISOLATED_PROFILE = Path("~/.local/share/ad-library-scout/brave-profile").expanduser()
+WHEEL_PIXELS = 120  # scorrimento massimo di Chromium per ogni scatto della rotella
 LIBRARY_TITLE = re.compile(r"ad library|libreria inserzioni", re.I)
 PRODUCT_TYPES = ("physical", "digital", "other")
 
@@ -119,6 +123,8 @@ def load_config(path: Path) -> dict:
         raise ConfigError("'user_data_dir' deve essere un testo (vuoto = profilo temporaneo)")
     if cfg["browser_mode"] not in BROWSER_MODES:
         raise ConfigError(f"'browser_mode' deve essere uno tra {', '.join(BROWSER_MODES)}")
+    if type(cfg["isolated_display"]) is not bool:
+        raise ConfigError("'isolated_display' deve essere true o false")
     platforms = cfg["platforms"]
     if not isinstance(platforms, list) or not platforms or not all(isinstance(p, str) for p in platforms):
         raise ConfigError("'platforms' deve essere una lista di testi non vuota")
@@ -979,15 +985,23 @@ class BrowserSource:
 class RealBrowserSource:
     """Apre le pagine nel Brave dell'utente e fotografa solo quella finestra.
 
-    Niente Playwright né porte di debug: lo script non legge la pagina e non la
-    comanda. Scorre l'utente, i dati li trascrive Claude dagli screenshot.
+    Niente Playwright né porte di debug: lo script non legge la pagina, la scorre
+    soltanto con la rotella del mouse. I dati li trascrive Claude dagli screenshot.
+
+    Con isolated_display usa un secondo Brave, con profilo proprio, su uno schermo
+    virtuale Xvfb: mouse, tastiera, schermo e account dell'utente restano fuori.
     """
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.command = next(filter(None, map(shutil.which, BRAVE_COMMANDS)), None)
-        self.wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
-        if self.wayland:
+        self.isolated = cfg["isolated_display"]
+        self.env = dict(os.environ)
+        self.processes: list = []  # avviati qui: [Xvfb, Brave]
+        self.wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and not self.isolated
+        if self.isolated:
+            self.tool = shutil.which("maim") or shutil.which("scrot")
+        elif self.wayland:
             self.tool = shutil.which("grim")
         elif shutil.which("xprop") and shutil.which("xdotool"):  # servono per isolare la finestra
             self.tool = shutil.which("maim") or shutil.which("scrot")
@@ -1001,16 +1015,80 @@ class RealBrowserSource:
     def require(self) -> None:
         if not self.command:
             raise ConfigError(f"Brave non trovato (cercati: {', '.join(BRAVE_COMMANDS)})")
-        if not (self.wayland or os.environ.get("DISPLAY")):
+        if self.isolated:
+            missing = [name for name in ("Xvfb", "xdotool") if not shutil.which(name)]
+            missing += [] if self.tool else ["maim (o scrot)"]
+            if missing:
+                raise ConfigError(f"per lo schermo isolato installa: {', '.join(missing)}. In alternativa "
+                                  "imposta 'isolated_display': false (userà il tuo schermo e il tuo mouse)")
+        elif not (self.wayland or os.environ.get("DISPLAY")):
             raise ConfigError("browser_mode 'real_browser' richiede una sessione grafica")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_) -> None:
+        # Solo i processi avviati da questo script: prima Brave, poi lo schermo.
+        for process in reversed(self.processes):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(process.pid, sig)
+                    process.wait(timeout=10)
+                    break
+                except ProcessLookupError:
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        self.processes.clear()
+
+    def _spawn(self, command: list[str], **options):
+        return subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True, **options)
+
+    def _start_display(self) -> None:
+        # Anche se il comando viene fermato, __exit__ deve chiudere Brave e Xvfb.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        read_end, write_end = os.pipe()
+        with os.fdopen(read_end) as reader:
+            try:
+                self.processes.append(self._spawn(
+                    ["Xvfb", "-displayfd", str(write_end), "-nolisten", "tcp",
+                     "-screen", "0", "{}x{}x24".format(*ISOLATED_SCREEN)], pass_fds=(write_end,)))
+            finally:
+                os.close(write_end)
+            number = reader.readline().strip()  # vuoto se Xvfb non parte
+        if not number:
+            raise ConfigError("impossibile avviare lo schermo virtuale Xvfb")
+        self.env["DISPLAY"] = f":{number}"
+        self.env["XDG_SESSION_TYPE"] = "x11"
+        self.env.pop("WAYLAND_DISPLAY", None)
+
+    def _open_isolated(self, url: str) -> None:
+        first = not self.processes
+        if first:
+            self._start_display()
+        ISOLATED_PROFILE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        state = ISOLATED_PROFILE / "Local State"
+        if "origin" in self.command and not state.exists():
+            # Brave Origin: sceglie la versione gratuita per Linux, altrimenti il benvenuto blocca le pagine.
+            write_atomic(state, to_json({"brave": {"origin": {"free_tier_accepted": True}}}))
+        process = self._spawn([
+            self.command, f"--user-data-dir={ISOLATED_PROFILE}", "--no-first-run", "--no-default-browser-check",
+            "--password-store=basic",  # non aprire il portachiavi dell'utente
+            "--window-position=0,0", "--window-size={},{}".format(*ISOLATED_SCREEN), url])
+        if first:
+            self.processes.append(process)
+        self._pause()
+        self._pause()
+        if first and process.poll() is not None:
+            raise ConfigError("il Brave isolato si è chiuso subito: forse un'altra ricerca è in corso")
 
     def _pause(self) -> None:
         time.sleep(random.uniform(self.cfg["delay_min_sec"], self.cfg["delay_max_sec"]))
 
-    @staticmethod
-    def _run(*command: str) -> str:
+    def _run(self, *command: str) -> str:
         try:
-            done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=20)
+            done = subprocess.run(command, env=self.env, capture_output=True, text=True, errors="replace", timeout=20)
         except (OSError, subprocess.TimeoutExpired):
             return ""
         return done.stdout if done.returncode == 0 else ""
@@ -1031,11 +1109,13 @@ class RealBrowserSource:
 
     def open(self, url: str, library: bool = False) -> None:
         """Apre l'URL e individua la finestra: è quella nuova o che ha cambiato titolo."""
+        if self.isolated:
+            self._open_isolated(url)
+            return
         isolate = bool(self.tool) and not self.wayland
         before = self._windows() if isolate else {}
         self.window = None
-        subprocess.Popen([self.command, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        self._spawn([self.command, url])
         self._pause()
         if not isolate:
             return
@@ -1057,8 +1137,9 @@ class RealBrowserSource:
         path.unlink(missing_ok=True)
         if not self.tool:
             return False
-        if self.wayland:
-            self._run(self.tool, str(path))  # grim non isola la finestra: tutto lo schermo
+        if self.wayland or self.isolated:
+            # Schermo isolato: contiene solo Brave. Wayland: grim non isola la finestra.
+            self._run(self.tool, str(path))
         else:
             # Se l'utente ha cambiato scheda, non fotografare altre sue pagine.
             if not self.window or self._windows().get(self.window) != self.title:
@@ -1070,6 +1151,28 @@ class RealBrowserSource:
                 self._run("xdotool", "windowactivate", "--sync", self.window)
                 self._run(self.tool, "-u", str(path))
         return path.exists() and path.stat().st_size > 0
+
+    def scroll(self) -> bool:
+        """Scorre di quasi una schermata, solo se la finestra attiva è quella giusta."""
+        if self.isolated:
+            self._wheel((), *ISOLATED_SCREEN)
+            return True
+        if self.wayland or not self.window or self._windows().get(self.window) != self.title:
+            return False
+        self._run("xdotool", "windowactivate", "--sync", self.window)
+        if self._run("xdotool", "getactivewindow").strip() != str(int(self.window, 16)):
+            return False
+        size = dict(re.findall(r"(WIDTH|HEIGHT)=(\d+)", self._run("xdotool", "getwindowgeometry", "--shell", self.window)))
+        if len(size) != 2:
+            return False
+        self._wheel(("--window", self.window), int(size["WIDTH"]), int(size["HEIGHT"]))
+        return True
+
+    def _wheel(self, target: tuple, width: int, height: int) -> None:
+        # Rotella e non tastiera: i tasti finirebbero nella barra degli indirizzi se ha il focus.
+        self._run("xdotool", "mousemove", *target, str(width // 2), str(height // 2))
+        notches = max(1, int((height - 150) * 0.8 / WHEEL_PIXELS))
+        self._run("xdotool", "click", "--repeat", str(notches), "--delay", "80", "5")
 
     # Interfaccia usata da run_pipeline, dopo la trascrizione di Claude.
 
@@ -1244,6 +1347,7 @@ def check_only(cfg: dict, query: str, headless: bool) -> int:
         real = RealBrowserSource(cfg)
         real.require()
         print(f"Browser: {real.command}\nScreenshot: {real.tool or 'nessuno strumento, da fare a mano'}")
+        print(f"Schermo: {'isolato (Xvfb), profilo ' + str(ISOLATED_PROFILE) if real.isolated else 'quello in uso'}")
         print("Status HTTP: non disponibile con real_browser (nessuna pagina aperta)")
         return EXIT_OK
     print(f"Profilo browser: {cfg['user_data_dir'].strip() or 'temporaneo'}", flush=True)
@@ -1265,7 +1369,7 @@ def check_only(cfg: dict, query: str, headless: bool) -> int:
 
 
 def open_search(cfg: dict, query: str) -> int:
-    """real_browser, fase 1: apre la ricerca e la fotografa mentre l'utente scorre."""
+    """real_browser, fase 1: apre la ricerca, la scorre e la fotografa."""
     source = RealBrowserSource(cfg)
     source.require()
     report = new_report(cfg, query, date.today(), False)
@@ -1279,20 +1383,25 @@ def open_search(cfg: dict, query: str) -> int:
     code = EXIT_OK
     try:
         source.open(report["search_url"], library=True)
-        log("Scorri lentamente i risultati in Brave e resta su quella scheda.")
+        log("Scorro i risultati nel Brave isolato: puoi continuare a usare il PC." if source.isolated else
+            "Scorro i risultati in Brave: non usare mouse e tastiera fino alla fine.")
         for number in range(1, SEARCH_SHOTS + 1):
             name = f"search_{number:02d}.png"
             if source.shot(screens / name):
                 report["screenshots"].append(name)
                 log(f"  screenshot {number}/{SEARCH_SHOTS}")
-            elif not source.tool or not (source.wayland or source.window):
+            elif not source.tool or not (source.wayland or source.isolated or source.window):
                 break  # nessuno strumento o finestra non trovata: si passa a mano
             if number < SEARCH_SHOTS:
+                if not source.scroll():
+                    log("  scorrimento automatico non riuscito: scorri a mano di una schermata")
                 source._pause()
         report["status"] = "da_leggere"
     except KeyboardInterrupt:
         report.update(status="interrotto_utente", stop_reason="interruzione manuale")
         code = EXIT_INTERRUPTED
+    finally:
+        source.__exit__()
     raw_path = output_dir / f"{report['run_id']}-raw.json"
     write_atomic(raw_path, to_json(report))
     print(f"Raccolta: {report['status']}, {len(report['screenshots'])} screenshot")
@@ -1322,7 +1431,8 @@ def import_ads(cfg: dict, raw_path: Path) -> int:
             error = BlockedError(blocked)
             error.url = report["search_url"]
             raise error
-        run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
+        with source:
+            run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
 
     return collect(report, output_dir, job)[0]
 
