@@ -65,6 +65,8 @@ Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 Per un test senza browser aggiungi `--dry-run`: i dati sono fittizi, dillo sempre all'utente. La conferma serve anche in questo caso.
 
+Per una diagnosi, solo se l'utente la chiede, usa `--check-only` con `--query`: fa una sola richiesta reale a Meta e stampa URL, status HTTP e cartella di output. Non ripeterla per insistere dopo un blocco.
+
 Al termine lo script stampa il percorso della raccolta grezza (`...-raw.json`) e della cartella `candidates/`. Con `--dry-run` classificazione e report sono già fatti con giudizi fittizi: salta al passo 7.
 
 | Codice di uscita | Significato | Cosa fare |
