@@ -55,14 +55,14 @@ FINE_TESTO
 ~/.claude/skills/ad-library-scout/scripts/edit_popup.py --file 'CARTELLA/keyword.txt' --mode single --title 'Change keyword' --text 'ISTRUZIONI'
 ```
 
-   `--mode single` per la keyword, `--mode multi` per project idea e brief. Lo script controlla che il testo sia cambiato e aggiorna il file da solo.
+   `--mode single` per la keyword, `--mode multi` per project idea e brief. Lo script confronta il testo inviato con quello del file: se è vuoto o identico (spazi in più non contano) non lo accetta, mostra un avviso con il valore attuale e riapre il popup, finché l'utente lo modifica davvero o preme Cancella. Poi aggiorna il file da solo. È un confronto con il valore precedente, non con le ricerche già fatte.
 4. **Pulizia:** quando il flusso finisce (`DONE`, `CANCEL`, "basta", `done` nel sito, menu chiuso che termina, errore o blocco che chiude la ricerca) esegui `edit_popup.py --clean 'CARTELLA'`. Non pulire tra una ricerca e l'altra né passando a `SITE_BUILDER.md`. Se poi serve di nuovo, crea una nuova cartella.
 
 | Codice | Cosa fare |
 |---|---|
 | 0 | stdout è il nuovo valore, già salvato nel file: usalo e prosegui subito |
 | 10 | Annullato: tieni il valore precedente e riapri il menu da cui si è partiti, senza altri commenti |
-| 11 | Nessuna finestra disponibile: scrivi in chat il valore attuale (di' se è anche negli appunti) e chiedi quello nuovo, oppure `cancella`. Se il testo è vuoto o uguale al precedente non proseguire: scrivi "Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword o la project idea sia giusta così com'è, oppure modificala e premi Invia." e chiedi di nuovo. Se è cambiato, salvalo con `--save` |
+| 11 | Nessuna finestra disponibile: scrivi in chat il valore attuale (di' se è anche negli appunti) e chiedi quello nuovo, oppure `cancella`. Se il testo è vuoto o uguale al precedente non proseguire: scrivi `Guarda, vuoi cambiare il testo? Vedo che non hai modificato "<VALORE_ATTUALE>". Vuoi usare "<VALORE_ATTUALE>" oppure vuoi cambiarlo? Se vuoi tenere "<VALORE_ATTUALE>", scrivi cancella; altrimenti scrivi il nuovo testo.` e chiedi di nuovo. Con `cancella` vale il codice 10. Se è cambiato, salvalo con `--save` |
 | 2 | File o cartella mancanti: crea una nuova sessione, salva il valore preso dalla chat e riapri il popup |
 | altro | Riporta l'errore e procedi come per 11 |
 

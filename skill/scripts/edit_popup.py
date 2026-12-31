@@ -23,8 +23,9 @@ EXIT_NO_POPUP = 11
 PREFIX = "ad-library-scout."
 NAMES = ("keyword.txt", "project_idea.txt", "brief.txt")
 STALE_SEC = 24 * 3600
-UNCHANGED = ("Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword "
-             "o la project idea sia giusta così com'è, oppure modificala e premi Invia.")
+UNCHANGED = ('Guarda, vuoi cambiare il testo? Vedo che non hai modificato "{0}". Vuoi usare "{0}" oppure vuoi cambiarlo? '
+             'Se vuoi tenere "{0}", premi Cancella; altrimenti modificalo e premi Invia.')
+WARN_MAX = 80  # il valore compare tre volte: un brief lungo viene accorciato, solo nell'avviso
 
 
 class PopupError(Exception):
@@ -53,11 +54,23 @@ def ask_kdialog(title: str, text: str, mode: str, value: str) -> str | None:
     return run(["kdialog", f"--title={title}", "--ok-label", "Invia", "--cancel-label", "Cancella", *box])
 
 
-def warn(tool: str, title: str) -> None:
+def same_text(first: str, second: str) -> bool:
+    """Spazi e ritorni a capo in più non sono una modifica."""
+    return first.split() == second.split()
+
+
+def unchanged_message(previous: str) -> str:
+    value = " ".join(previous.split())
+    return UNCHANGED.format(value if len(value) <= WARN_MAX else value[:WARN_MAX].rstrip() + "…")
+
+
+def warn(tool: str, title: str, previous: str) -> None:
+    message = unchanged_message(previous)
     if tool == "zenity":
-        run(["zenity", "--warning", "--no-markup", "--width=480", f"--title={title}", f"--text={UNCHANGED}"])
+        run(["zenity", "--warning", "--no-markup", "--width=480", "--ok-label=Torna al testo", f"--title={title}",
+             f"--text={message}"])
     else:
-        run(["kdialog", f"--title={title}", "--sorry", UNCHANGED])
+        run(["kdialog", f"--title={title}", "--ok-label", "Torna al testo", "--sorry", message])
 
 
 def edit(tool: str, title: str, text: str, mode: str, previous: str) -> str | None:
@@ -67,9 +80,9 @@ def edit(tool: str, title: str, text: str, mode: str, previous: str) -> str | No
         answer = ask(title, text, mode, previous)
         if answer is None:
             return None
-        if answer.strip() and answer.strip() != previous.strip():
+        if answer.strip() and not same_text(answer, previous):
             return answer.strip()
-        warn(tool, title)
+        warn(tool, title, previous)
 
 
 def copy_to_clipboard(value: str) -> bool:
