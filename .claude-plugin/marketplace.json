@@ -5,7 +5,7 @@
     {
       "name": "ad-library-progress",
       "source": "./mod",
-      "description": "Barra di avanzamento fissa sopra il prompt durante le ricerche di ad-library-scout"
+      "description": "Fixed progress bar above the prompt during ad-library-scout searches"
     }
   ]
 }

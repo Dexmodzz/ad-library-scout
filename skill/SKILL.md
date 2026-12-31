@@ -1,6 +1,6 @@
 ---
 name: ad-library-scout
-description: Cerca nella Meta Ad Library i 5 migliori prodotti fisici o digitali per una keyword, venduti da piccoli e medi store o creator su Facebook e Instagram (USA, inserzioni attive da più di 14 giorni). Legge inserzioni e landing, scarta grandi aziende e offerte non reali e genera un report con brief per sito e checkout Stripe. Usala quando l'utente vuole fare ricerca prodotti, trovare prodotti vincenti da vendere o analizzare inserzioni nella Meta Ad Library.
+description: Searches the Meta Ad Library for the 5 best physical or digital products for a keyword or project idea, sold by small and medium stores or creators on Facebook and Instagram (US, ads active for more than 14 days). Reads ads and landing pages, discards large companies and offers that are not real, and creates a report with briefs for a site and Stripe checkout. Use it when the user wants to do product research, find winning products to sell or analyse ads in the Meta Ad Library (in Italian too: ricerca prodotti, prodotti vincenti, analisi inserzioni).
 allowed-tools: Bash(~/.claude/skills/ad-library-scout/run.sh:*)
 ---
 
@@ -21,6 +21,10 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 - Non chiedere con una domanda a parte se il prodotto è fisico o digitale: vale ciò che l'utente scrive nella descrizione del progetto, altrimenti lo stabilisci tu al passo 5.
 - Il passo 5 è OBBLIGATORIO: non presentare mai prodotti presi dalla raccolta grezza senza averli letti e classificati.
 
+## Lingua
+
+Menu, domande, riepilogo e messaggi fissi di questa skill sono in inglese: riportali come scritti qui, senza tradurli. Per tutto il resto, compreso il resoconto finale, usa la lingua dell'utente.
+
 ## Argomenti
 
 La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con anteprima, si sceglie nel menu del passo 3. Un eventuale testo dopo il comando è la keyword: salta il menu del passo 2 e passa direttamente al passo 3.
@@ -37,7 +41,7 @@ Avvia `--query` e `--import-ads` in background, senza altri comandi per seguirli
 
 ### 1. Nome (solo al primo avvio)
 
-Leggi la config. Se `user_name` è vuoto, chiedi solo: "Come vuoi che ti chiami?". Salva la risposta:
+Leggi la config. Se `user_name` è vuoto, chiedi solo: "What should I call you?". Salva la risposta:
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --set-name 'NOME'
@@ -47,28 +51,28 @@ Non chiedere altro, poi vai al passo 2.
 
 ### 2. Saluto e punto di partenza
 
-Saluta l'utente usando `user_name` e, nello stesso turno, apri un menu con AskUserQuestion: una sola domanda, scelta singola, header `Partenza`, testo `Da dove partiamo?` e queste opzioni, in quest'ordine:
+Saluta l'utente usando `user_name` e, nello stesso turno, apri un menu con AskUserQuestion: una sola domanda, scelta singola, header `Start`, testo `Where do we start?` e queste opzioni, in quest'ordine:
 
-1. `SEARCH BY KEYWORD`: hai già la parola chiave da cercare
-2. `SEARCH BY PROJECT IDEA`: scrivi se è digitale o fisico, cosa vuoi vendere e per quale nicchia; la keyword la trovo io
+1. `SEARCH BY KEYWORD`: You already have a keyword to search for
+2. `SEARCH BY PROJECT IDEA`: Tell me if it is digital or physical, what you want to sell and for which niche; I will find the keyword
 
-- **SEARCH BY KEYWORD:** chiedi SOLO "Quale keyword cerchiamo?", poi vai al passo 3.
+- **SEARCH BY KEYWORD:** chiedi SOLO "Which keyword should I search for?", poi vai al passo 3.
 - **SEARCH BY PROJECT IDEA:** mostra questo messaggio, identico, e aspetta la risposta. Poi trova la keyword come indicato sotto.
 
-  > Descrivi il tuo progetto in una frase, in italiano, con queste tre cose:
+  > Describe your project in one sentence, in any language, with these three things:
   >
-  > **1. Tipo:** digitale o fisico
-  > **2. Prodotto:** cosa vuoi vendere
-  > **3. Nicchia:** per chi è
+  > **1. Type:** digital or physical
+  > **2. Product:** what you want to sell
+  > **3. Niche:** who it is for
   >
-  > Esempi:
-  > - *digitale, un planner per studenti universitari*
-  > - *fisico, un accessorio per chi viaggia in auto con il cane*
+  > Examples:
+  > - *digital, a planner for university students*
+  > - *physical, an accessory for people who travel by car with their dog*
   >
-  > Non hai ancora un prodotto? Scrivi solo tipo e nicchia: lo propongo io.
+  > No product yet? Just write the type and niche, and I will suggest one.
 
 - **Testo libero:** se è una keyword vai al passo 3; se descrive un progetto trova la keyword.
-- **Menu chiuso senza scegliere:** scrivi "Ricerca annullata." e termina.
+- **Menu chiuso senza scegliere:** scrivi "Search cancelled." e termina.
 
 #### Dalla descrizione alla keyword
 
@@ -86,34 +90,34 @@ La scelta si basa sulla tua conoscenza, non su dati di Meta: non dichiarare volu
 
 ### 3. Conferma
 
-Mostra questo riepilogo. Le righe `Progetto` e `Perché questa keyword` compaiono solo se la ricerca parte da una descrizione. Se la config è stata modificata a mano, usa i suoi valori.
+Mostra questo riepilogo. Le righe `Project` e `Why this keyword` compaiono solo se la ricerca parte da una descrizione. Se la config è stata modificata a mano, usa i suoi valori.
 
-> **Progetto:** <descrizione in una riga, con tipo digitale o fisico e nicchia>
+> **Project:** <one-line description, with digital or physical type and niche>
 > **Keyword:** <keyword>
-> **Perché questa keyword:** <una frase in italiano, con il significato della keyword>
-> **Lingua / paese:** inglese (`US`)
-> **Piattaforme:** solo Facebook e Instagram
-> **Stato:** inserzioni attive
-> **Periodo:** ultimi 3 mesi
-> **Risultato:** top 5 prodotti, fisici o digitali, di piccoli e medi store o creator
-> **Controllo:** inserzione più vecchia attiva da più di 14 giorni
+> **Why this keyword:** <one sentence in simple English>
+> **Language / country:** English (`US`)
+> **Platforms:** Facebook and Instagram only
+> **Status:** active ads
+> **Period:** last 3 months
+> **Result:** top 5 products, physical or digital, from small and medium stores or creators
+> **Check:** oldest ad active for more than 14 days
 
-Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Ricerca`, testo `Avvio la ricerca per "<keyword>"?` e queste opzioni, in quest'ordine:
+Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Search`, testo `Start the search for "<keyword>"?` e queste opzioni, in quest'ordine:
 
-1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; la barra sopra il prompt mostra l'avanzamento
-2. `PROCEED WITH LIVE PREVIEW`: come sopra, ma un riquadro mostra dal vivo cosa fa la skill
-3. `CHANGE KEYWORD`: scegli un'altra parola chiave
-4. Se la ricerca parte da una descrizione, `CHANGE PROJECT IDEA`: riscrivi la descrizione e trovo un'altra keyword. Altrimenti `CANCEL`: chiudi la skill senza cercare
+1. `PROCEED IN BACKGROUND`: The browser works on a hidden screen; the bar above the prompt shows the progress
+2. `PROCEED WITH LIVE PREVIEW`: Same as above, but a small window shows live what the skill is doing
+3. `CHANGE KEYWORD`: Choose another keyword
+4. Se la ricerca parte da una descrizione, `CHANGE PROJECT IDEA`: Rewrite your description and I will find another keyword. Altrimenti `CANCEL`: Close the skill without searching
 
-Il menu accetta al massimo 4 voci: quando c'è `CHANGE PROJECT IDEA`, `CANCEL` non compare. In quel caso aggiungi alla domanda "(Esc per annullare)".
+Il menu accetta al massimo 4 voci: quando c'è `CHANGE PROJECT IDEA`, `CANCEL` non compare. In quel caso aggiungi alla domanda "(Esc to cancel)".
 
-Scrivi le etichette esattamente così, in inglese e in maiuscolo.
+Scrivi etichette e descrizioni esattamente così, in inglese; le etichette in maiuscolo.
 
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
-- **CHANGE KEYWORD:** se la ricerca parte da una keyword, chiedi solo la nuova keyword. Se parte da una descrizione, apri un menu con header `Keyword`, testo `Quale keyword uso?` e le tre alternative come opzioni, in maiuscolo, ognuna con il significato in italiano; una keyword scritta a mano va bene. Poi mostra il nuovo riepilogo e il menu, mantenendo il progetto.
+- **CHANGE KEYWORD:** se la ricerca parte da una keyword, chiedi solo la nuova keyword. Se parte da una descrizione, apri un menu con header `Keyword`, testo `Which keyword should I use?` e le tre alternative come opzioni, in maiuscolo, ognuna con una breve spiegazione in inglese; una keyword scritta a mano va bene. Poi mostra il nuovo riepilogo e il menu, mantenendo il progetto.
 - **CHANGE PROJECT IDEA:** mostra di nuovo lo stesso messaggio del passo 2, trova una nuova keyword e mostra il nuovo riepilogo e il menu.
-- **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
+- **CANCEL**, o menu chiuso senza scegliere: scrivi "Search cancelled." e termina. Non avviare nulla.
 - **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
 Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la risposta.

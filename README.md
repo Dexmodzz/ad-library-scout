@@ -1,22 +1,24 @@
 # ad-library-scout
 
-Skill per [Claude Code](https://claude.com/claude-code) che cerca nella [Meta Ad Library](https://www.facebook.com/ads/library/) i 5 migliori prodotti per una keyword, **fisici o digitali**. Tiene solo piccoli e medi store o creator con un'offerta reale e un'inserzione attiva da più di 14 giorni, poi prepara un brief per creare sito e checkout Stripe.
+A [Claude Code](https://claude.com/claude-code) skill that searches the [Meta Ad Library](https://www.facebook.com/ads/library/) for the 5 best products for a keyword, **physical or digital**. It keeps only small and medium stores or creators with a real offer and an ad that has been running for more than 14 days, then writes a brief for building a site and a Stripe checkout.
 
-## Come funziona
+> The menus are in English. The progress bar, script messages and reports are in Italian.
 
-1. **Raccolta:** lo script salva fino a 15 candidati, uno per inserzionista, con testi e screenshot di inserzione e landing.
-2. **Lettura:** Claude legge ogni candidato e ne valuta coerenza con la keyword, dimensione dello store, tipo di prodotto e offerta.
-3. **Selezione:** lo script applica le soglie e crea il report con i 5 migliori.
+## How it works
 
-Non serve un account Facebook.
+1. **Collection:** the script saves up to 15 candidates, one per advertiser, with text and screenshots of the ad and landing page.
+2. **Reading:** Claude reads every candidate and rates its relevance to the keyword, store size, product type and offer.
+3. **Selection:** the script applies the thresholds and creates a report with the top 5.
 
-## Requisiti
+No Facebook account is needed.
+
+## Requirements
 
 - Claude Code
-- Python 3.9 o superiore
-- Linux o macOS (su Windows, usa WSL)
+- Python 3.9 or later
+- Linux or macOS (on Windows, use WSL)
 
-## Installazione
+## Installation
 
 ```bash
 git clone https://github.com/Dexmodzz/ad-library-scout.git
@@ -24,168 +26,170 @@ cd ad-library-scout
 ./install.sh
 ```
 
-Lo script:
+The installer:
 
-1. crea `.venv` e installa Playwright e Chromium;
-2. copia la skill in `~/.claude/skills/ad-library-scout/`;
-3. crea `~/.config/ad-library-scout/config.json`, se non esiste già.
+1. creates `.venv` and installs Playwright and Chromium;
+2. copies the skill to `~/.claude/skills/ad-library-scout/`;
+3. creates `~/.config/ad-library-scout/config.json` if it does not exist yet;
+4. installs the progress bar as a Claude Code plugin.
 
-Non spostare la cartella clonata: contiene il `.venv` usato dalla skill. Se la sposti, riesegui `./install.sh`.
+Do not move the cloned folder: it holds the `.venv` and the progress bar the skill uses. If you do move it, run `./install.sh` again.
 
-Se su Linux Chromium non parte per librerie mancanti, su Debian e Ubuntu esegui `.venv/bin/python -m playwright install-deps chromium`. Sulle altre distribuzioni installa i pacchetti indicati nell'errore.
+If Chromium does not start on Linux because of missing libraries, run `.venv/bin/python -m playwright install-deps chromium` on Debian and Ubuntu. On other distributions, install the packages named in the error.
 
-## Uso
+## Usage
 
-Apri Claude Code in qualsiasi cartella e scrivi:
+Open Claude Code in any folder and type:
 
 ```text
 /ad-library-scout
 ```
 
-- **Primo avvio:** ti chiede solo come vuoi essere chiamato.
-- **Avvii successivi:** ti saluta e apre un menu: `SEARCH BY KEYWORD` se hai già la keyword, `SEARCH BY PROJECT IDEA` per descrivere il progetto in una frase con tipo, prodotto e nicchia ("digitale, un planner per studenti universitari") e farti proporre la keyword.
-- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEED IN BACKGROUND` (browser invisibile), `PROCEED WITH LIVE PREVIEW` (con anteprima dal vivo), `CHANGE KEYWORD`, `CANCEL`. Se sei partito da una descrizione, al posto di `CANCEL` c'è `CHANGE PROJECT IDEA` e si annulla con Esc.
-- **Durante la ricerca:** una barra fissa sopra il prompt mostra passo, percentuale e tempo (`[3/8] Apro la libreria ███▌░░░  14%  00m28s`) e avanza da sola, senza altre domande fino al resoconto.
+- **First run:** it only asks what you want to be called.
+- **Later runs:** it greets you and opens a menu. Choose `SEARCH BY KEYWORD` if you already have a keyword, or `SEARCH BY PROJECT IDEA` to describe your project in one sentence with type, product and niche ("digital, a planner for university students") and get a keyword suggestion.
+- **Before each search:** it shows a summary and a menu you control with the arrow keys and Enter: `PROCEED IN BACKGROUND` (hidden browser), `PROCEED WITH LIVE PREVIEW`, `CHANGE KEYWORD`, `CANCEL`. If you started from a project idea, `CHANGE PROJECT IDEA` replaces `CANCEL`, and Esc cancels.
+- **During the search:** a bar fixed above the prompt shows the step, percentage and time (`[3/8] Apro la libreria ███▌░░░  14%  00m28s`). It advances on its own, with no further questions until the final report.
 
-Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.
+If Claude Code was already open during installation, restart it to load the skill and the bar.
 
-### Barra di avanzamento
+### Progress bar
 
-La barra è il mod `ad-library-progress` (cartella `mod/`), installato da `./install.sh` come plugin di Claude Code. Compare solo durante una ricerca. Per installarlo da solo, in Claude Code:
+The bar is the `ad-library-progress` mod (`mod/` folder), which `./install.sh` installs as a Claude Code plugin. It only appears during a search. To install it separately, run this in Claude Code:
 
 ```text
 /plugin install ad-library-progress --marketplace Dexmodzz/ad-library-scout
 ```
 
-Per toglierlo: `claude plugin uninstall ad-library-progress@ad-library-scout`.
+To remove it: `claude plugin uninstall ad-library-progress@ad-library-scout`.
 
-## Test rapido
+## Quick test
 
-`--dry-run` prova raccolta, classificazione, filtri ed export con dati e giudizi fittizi, senza aprire il browser. Funziona anche prima dell'installazione:
+`--dry-run` tests collection, classification, filters and export with made-up data and ratings, without opening a browser. It also works before installation:
 
 ```bash
 python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 ```
 
-## Da terminale
+## Command line
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --query "digital planner"
 ```
 
-| Opzione | Effetto |
+| Option | Effect |
 |---|---|
-| `--query` | Keyword o nicchia |
-| `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
-| `--import-ads` | Solo `real_browser`: crea i candidati dalle inserzioni trascritte in `ads.json` |
-| `--dry-run` | Dati fittizi, nessun browser |
-| `--visual true` (o `--virt true`) | Mostra il display virtuale in una finestra di anteprima. Predefinito: `false` |
-| `--check-only` | Con `--query`: elenca browser, display, strumenti e pacchetti mancanti, senza aprire nulla. Con `playwright` fa invece una richiesta alla Ad Library e stampa lo status HTTP |
-| `--config` | Usa un'altra config al posto di quella predefinita |
-| `--headless` | Solo `playwright`: browser senza finestra (automatico su Linux senza display) |
-| `--set-name` | Salva il nome utente nella config |
+| `--query` | Keyword or niche |
+| `--finalize` | Creates the report from a `-raw.json` collection that has already been classified |
+| `--import-ads` | `real_browser` only: creates the candidates from the ads transcribed in `ads.json` |
+| `--dry-run` | Made-up data, no browser |
+| `--visual true` (or `--virt true`) | Shows the virtual display in a preview window. Default: `false` |
+| `--check-only` | With `--query`: lists the browser, display, tools and missing packages without opening anything. With `playwright`, it instead sends one request to the Ad Library and prints the HTTP status |
+| `--config` | Uses another config instead of the default one |
+| `--headless` | `playwright` only: browser without a window (automatic on Linux without a display) |
+| `--set-name` | Saves the user name in the config |
 
-Codici di uscita: `0` completato, `1` errore, `2` config, dipendenze o classificazione, `3` blocco di Meta, `130` interruzione.
+Exit codes: `0` completed, `1` error, `2` config, dependencies or classification, `3` blocked by Meta, `130` interrupted.
 
-La raccolta si ferma al file `-raw.json`: la classificazione la fa Claude tramite la skill. Il report si crea poi con `--finalize`.
+Collection stops at the `-raw.json` file: Claude does the classification through the skill. The report is then created with `--finalize`.
 
-## Aggiornamento
+## Updating
 
 ```bash
 git pull
 ./install.sh
 ```
 
-La config esistente, compreso il nome, non viene modificata. Le nuove chiavi usano i valori predefiniti finché non le aggiungi.
+Your existing config, including your name, is not changed. New keys use their default values until you add them.
 
-## Configurazione
+## Configuration
 
-Modifica `~/.config/ad-library-scout/config.json`.
+Edit `~/.config/ad-library-scout/config.json`.
 
-| Chiave | Predefinito | Significato |
+| Key | Default | Meaning |
 |---|---|---|
-| `user_name` | `""` | Nome usato nel saluto |
-| `country`, `language` | `US`, `en` | Paese e lingua |
-| `active_status` | `active` | Solo inserzioni attive |
-| `platforms` | Facebook, Instagram | Piattaforme |
-| `lookback_days` | `90` | Data minima usata nella ricerca |
-| `target_ads` | `5` | Prodotti nel report finale |
-| `max_candidates` | `15` | Candidati grezzi da raccogliere |
-| `min_keyword_relevance` | `65` | Coerenza minima con la keyword (0-100) |
-| `min_age_days` | `14` | L'inserzione più vecchia deve superare questo valore |
-| `min_comments` | `10` | Soglia per il controllo manuale dei commenti |
-| `delay_*_sec` | 5–14 | Pausa tra le azioni |
-| `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
-| `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
-| `browser_mode` | `real_browser` | `real_browser` (vedi sotto) o `playwright` (automatico, più soggetto a blocchi; l'unico su macOS) |
-| `preferred_browser` | `firefox` | `firefox`, `brave`, `chromium`, `chrome`, `edge` o un comando. Se manca, si usa il primo presente in quest'ordine |
-| `auto_install_deps` | `true` | Installa i pacchetti mancanti con `pkexec` |
-| `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Solo `playwright`: profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
+| `user_name` | `""` | Name used in the greeting |
+| `country`, `language` | `US`, `en` | Country and language |
+| `active_status` | `active` | Active ads only |
+| `platforms` | Facebook, Instagram | Platforms |
+| `lookback_days` | `90` | Earliest date used in the search |
+| `target_ads` | `5` | Products in the final report |
+| `max_candidates` | `15` | Raw candidates to collect |
+| `min_keyword_relevance` | `65` | Minimum relevance to the keyword (0-100) |
+| `min_age_days` | `14` | The oldest ad must be older than this |
+| `min_comments` | `10` | Threshold for the manual comment check |
+| `delay_*_sec` | 5–14 | Pause between actions |
+| `pause_between_ads_*_sec` | 18–35 | Pause between advertisers |
+| `output_dir` | `~/.local/share/ad-library-scout/output` | Report folder |
+| `browser_mode` | `real_browser` | `real_browser` (see below) or `playwright` (automatic, more likely to be blocked; the only one on macOS) |
+| `preferred_browser` | `firefox` | `firefox`, `brave`, `chromium`, `chrome`, `edge` or a command. If it is missing, the first one found in this order is used |
+| `auto_install_deps` | `true` | Installs missing packages with `pkexec` |
+| `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | `playwright` only: dedicated Chromium profile that keeps cookies between searches. `""` = temporary profile. Do not use your personal browser's profile |
 
-## Modalità `real_browser`
+## `real_browser` mode
 
-Un browser normale, con un profilo separato e vuoto, lavora su un display virtuale: puoi continuare a usare il PC e i tuoi account non sono coinvolti.
+A normal browser with a separate, empty profile runs on a virtual display: you can keep using your computer, and your accounts are not involved.
 
-1. Lo script scorre i risultati e li fotografa.
-2. Claude trascrive le inserzioni leggibili in `screens/<run>/ads.json`.
-3. `--import-ads` crea i candidati e fotografa le landing.
+1. The script scrolls through the results and takes screenshots.
+2. Claude transcribes the readable ads into `screens/<run>/ads.json`.
+3. `--import-ads` creates the candidates and takes screenshots of the landing pages.
 
 | | X11 | Wayland |
 |---|---|---|
-| Invisibile (predefinito) | `Xvfb` | `cage` senza schermo |
-| `--visual true` | `Xephyr` in finestra | `cage` in finestra |
-| Screenshot | `scrot`, `maim` o `import` | `grim` |
-| Scorrimento | `xdotool` | `wtype` |
+| Hidden (default) | `Xvfb` | `cage` without a screen |
+| `--visual true` | `Xephyr` in a window | `cage` in a window |
+| Screenshots | `scrot`, `maim` or `import` | `grim` |
+| Scrolling | `xdotool` | `wtype` |
 
-- **Pacchetti mancanti:** lo script li elenca, spiega il motivo e li installa tutti insieme con `pkexec` (`pacman`, `apt` o `dnf`). Se annulli, si ferma e salva lo stato nel JSON.
-- **Anteprima:** su X11 è un riquadro in basso a destra che non prende il focus e lascia passare i clic; si chiude da solo alla fine. Su Wayland è una finestra normale: può prendere il focus all'apertura e non va cliccata.
-- **Strumenti esclusi su Wayland:** `ydotool`, `gnome-screenshot` e `spectacle` agirebbero sul desktop reale; `weston` e `kwin_wayland` non offrono i protocolli usati da `grim` e `wtype`.
-- **Avanzamento:** lo script stampa ogni passo e un segnale ogni 5 secondi circa; lo stato è anche in `screens/<run>/progress.json`.
-- **Profili:** stanno in `~/.local/share/ad-library-scout/<browser>-profile`. La schermata di benvenuto viene saltata; con Brave Origin si usa la versione gratuita per Linux.
-- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio. Firefox in versione snap potrebbe non poter usare il profilo separato.
+- **Missing packages:** the script lists them, explains why they are needed and installs them all at once with `pkexec` (`pacman`, `apt` or `dnf`). If you cancel, it stops and saves its state in the JSON file.
+- **Preview:** on X11 it is a panel in the bottom right corner that does not take focus and lets clicks through; it closes by itself at the end. On Wayland it is a normal window: it may take focus when it opens, and you should not click it.
+- **Tools left out on Wayland:** `ydotool`, `gnome-screenshot` and `spectacle` would act on your real desktop; `weston` and `kwin_wayland` lack the protocols that `grim` and `wtype` use.
+- **Progress:** the script prints every step and a sign of life about every 5 seconds; the state is also in `screens/<run>/progress.json`.
+- **Profiles:** they are stored in `~/.local/share/ad-library-scout/<browser>-profile`. The welcome screen is skipped; with Brave Origin, the free Linux version is used.
+- **Limits:** the script cannot see the HTTP status or the page text. Dates are only those seen in the search (`solo_ricerca`), and the landing page may be the site's home page if the ad only shows the domain. The snap version of Firefox may not be able to use the separate profile.
 
-## Report
+## Reports
 
-In `output_dir` trovi:
+In `output_dir` you will find:
 
-- `<data>-<keyword>.json` e `.md`: report finale con la tabella dei prodotti idonei e quella degli scartati, ognuno con motivo e link, poi tipo di prodotto, coerenza, link, giorni attivi, landing, stato dei commenti e brief;
-- `<data>-<keyword>-raw.json`: raccolta grezza;
-- `candidates/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` e `classification.json`.
+- `<date>-<keyword>.json` and `.md`: the final report, with a table of suitable products and one of discarded products, each with a reason and links, followed by product type, relevance, links, days active, landing page, comment status and brief;
+- `<date>-<keyword>-raw.json`: the raw collection;
+- `candidates/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` and `classification.json`.
 
-`verification_scope` indica dove è stata cercata l'inserzione più vecchia: `inserzionista` (tra le inserzioni attive della pagina) o `solo_ricerca` (solo nei risultati).
+`verification_scope` tells you where the oldest ad was looked for: `inserzionista` (among the page's active ads) or `solo_ricerca` (only in the search results).
 
-## Prodotti sempre nuovi
+## Always new products
 
-Prima di scegliere, lo script legge i report precedenti in `output_dir` ed esclude le inserzioni e le pagine prodotto già mostrate. Se un venditore è già comparso, Claude confronta i prodotti e scarta quelli uguali. Una keyword ripetuta fa scorrere più risultati. Per ripartire da zero, sposta altrove i vecchi report `.json`.
+Before choosing, the script reads the previous reports in `output_dir` and excludes ads and product pages you have already been shown. If a seller has appeared before, Claude compares the products and discards identical ones. Repeating a keyword makes it scroll through more results. To start from scratch, move the old `.json` reports elsewhere.
 
-## Limiti
+## Limits
 
-- **Commenti:** la Ad Library non li mostra. Il report indica sempre `da_verificare_commenti` con il link all'inserzione: la soglia `min_comments` va controllata a mano.
-- **Inserzione più vecchia:** è la più vecchia tra quelle caricate. Per inserzionisti con molte inserzioni la data reale può essere precedente.
-- **Selezione:** la classificazione è un giudizio di Claude su ciò che è visibile. La dimensione dello store è una stima. La Ad Library non fornisce vendite né, per la maggior parte delle inserzioni, dati sulla spesa.
-- **Età:** riguarda l'inserzionista, non il singolo prodotto, che può essere più recente.
-- **Landing:** si legge solo la parte alta. Se il sito blocca l'accesso o mostra il prezzo più in basso, un'offerta valida può essere scartata. Prezzi e valuta possono cambiare in base al paese da cui ti colleghi.
-- **Risultati:** possono essere meno di 5 se pochi prodotti superano i controlli.
-- **Pagina di Meta:** se cambia struttura, lo script può richiedere un aggiornamento.
+- **Comments:** the Ad Library does not show them. The report always says `da_verificare_commenti` (comments to be checked) with a link to the ad: check the `min_comments` threshold by hand.
+- **Oldest ad:** it is the oldest of the ads that were loaded. For advertisers with many ads, the real date may be earlier.
+- **Selection:** the classification is Claude's judgement of what is visible. Store size is an estimate. The Ad Library does not provide sales or, for most ads, spending data.
+- **Age:** it refers to the advertiser, not the individual product, which may be more recent.
+- **Landing pages:** only the top part is read. If the site blocks access or shows the price further down, a valid offer may be discarded. Prices and currency may change with the country you connect from.
+- **Results:** there may be fewer than 5 if few products pass the checks.
+- **Meta's page:** if its structure changes, the script may need an update.
 
-## Pause e blocchi
+## Pauses and blocks
 
-Lo script usa un solo browser e una sola tab, con pause casuali. Una raccolta con 15 candidati richiede di solito 5-12 minuti, oppure 25-35 con `playwright`. Le pause riducono il carico, ma non garantiscono di evitare blocchi.
+The script uses a single browser and a single tab, with random pauses. A collection with 15 candidates usually takes 5-12 minutes, or 25-35 with `playwright`. The pauses reduce the load but do not guarantee that you will not be blocked.
 
-Se compare un captcha, un blocco temporaneo o un rate limit, lo script salva i risultati parziali e si ferma. Non tenta di aggirarlo: aspetta alcune ore prima di riprovare e non abbassare le pause.
+If a captcha, a temporary block or a rate limit appears, the script saves the partial results and stops. It does not try to get around it: wait a few hours before trying again, and do not shorten the pauses.
 
-Con un HTTP 403, un captcha o una pagina di blocco, il file `-raw.json` riporta `status: "blocked_403"`, il motivo in `stop_reason` e la pagina rifiutata in `attempted_url`. I rate limit (HTTP 429) restano `interrotto_blocco`.
+After an HTTP 403, a captcha or a block page, the `-raw.json` file contains `status: "blocked_403"`, the reason in `stop_reason` and the refused page in `attempted_url`. Rate limits (HTTP 429) are reported as `interrotto_blocco`.
 
-I termini di Meta limitano la raccolta automatica di dati senza autorizzazione. Verifica i [termini](https://www.facebook.com/terms.php) prima dell'uso, che resta sotto la tua responsabilità. Usa i risultati come ricerca di mercato: non copiare testi, immagini o marchi altrui.
+Meta's terms restrict automated data collection without permission. Check the [terms](https://www.facebook.com/terms.php) before use, which remains your responsibility. Use the results as market research: do not copy other people's text, images or trademarks.
 
-## Disinstallazione
+## Uninstalling
 
 ```bash
+claude plugin uninstall ad-library-progress@ad-library-scout
 rm -rf ~/.claude/skills/ad-library-scout
 rm -rf ~/.config/ad-library-scout          # config
-rm -rf ~/.local/share/ad-library-scout     # report e profili del browser
+rm -rf ~/.local/share/ad-library-scout     # reports and browser profiles
 ```
 
-## Licenza
+## License
 
 [MIT](LICENSE)
