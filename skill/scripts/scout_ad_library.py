@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Ad Library Scout: trova prodotti fisici e digitali attivi nella Meta Ad Library.
 
+Due modalità (browser_mode): "playwright", raccolta automatica, e "real_browser", che apre
+Brave normalmente, fotografa la finestra e lascia a Claude la lettura (--import-ads).
+
 Due fasi:
 1. --query     raccoglie i candidati grezzi (scheda, testi, landing) in output_dir/candidates/;
 2. --finalize  legge le classificazioni scritte da Claude e crea il report con i migliori.
 
-Un solo browser, una sola tab, nessun login. Se Meta mostra un captcha, un blocco
+Con Playwright: un solo browser, una sola tab, nessun login. Se Meta mostra un captcha, un blocco
 o un rate limit, lo script salva quanto raccolto ed esce senza insistere.
 """
 from __future__ import annotations
@@ -17,8 +20,11 @@ import math
 import os
 import random
 import re
+import shutil
 import struct
+import subprocess
 import sys
+import time
 import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +39,11 @@ EXIT_OK, EXIT_ERROR, EXIT_CONFIG, EXIT_BLOCKED, EXIT_INTERRUPTED = 0, 1, 2, 3, 1
 SEARCH_SCROLLS = 8
 ADVERTISER_SCROLLS = 5
 LANDING_TEXT_CHARS = 2000
+BROWSER_MODES = ("playwright", "real_browser")
+BRAVE_COMMANDS = ("brave-browser", "brave-browser-stable", "brave", "brave-origin-stable", "brave-origin")
+SEARCH_SHOTS = 10
+WINDOW_TRIES = 20
+LIBRARY_TITLE = re.compile(r"ad library|libreria inserzioni", re.I)
 PRODUCT_TYPES = ("physical", "digital", "other")
 
 # Mai piccoli store: esclusi prima della raccolta. Gli altri casi li valuta Claude.
@@ -106,6 +117,8 @@ def load_config(path: Path) -> dict:
             raise ConfigError(f"'{key}' deve essere un testo")
     if not isinstance(cfg["user_data_dir"], str):
         raise ConfigError("'user_data_dir' deve essere un testo (vuoto = profilo temporaneo)")
+    if cfg["browser_mode"] not in BROWSER_MODES:
+        raise ConfigError(f"'browser_mode' deve essere uno tra {', '.join(BROWSER_MODES)}")
     platforms = cfg["platforms"]
     if not isinstance(platforms, list) or not platforms or not all(isinstance(p, str) for p in platforms):
         raise ConfigError("'platforms' deve essere una lista di testi non vuota")
@@ -472,6 +485,8 @@ def finalize(raw_path: Path) -> int:
         raise ConfigError(f"{raw_path} non è una raccolta grezza (serve il file che finisce con -raw.json)")
     if raw["status"] == "in_corso":
         raise ConfigError("la raccolta non è terminata")
+    if raw["status"] == "da_leggere":
+        raise ConfigError("screenshot non ancora trascritti: scrivi ads.json ed esegui --import-ads")
 
     verdicts, problems = {}, []
     for record in raw["candidates"]:
@@ -959,6 +974,163 @@ class BrowserSource:
             raise BlockedError(f"messaggio di blocco: '{phrase}'")
 
 
+# --------------------------------------------------------------- browser dell'utente
+
+class RealBrowserSource:
+    """Apre le pagine nel Brave dell'utente e fotografa solo quella finestra.
+
+    Niente Playwright né porte di debug: lo script non legge la pagina e non la
+    comanda. Scorre l'utente, i dati li trascrive Claude dagli screenshot.
+    """
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.command = next(filter(None, map(shutil.which, BRAVE_COMMANDS)), None)
+        self.wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+        if self.wayland:
+            self.tool = shutil.which("grim")
+        elif shutil.which("xprop") and shutil.which("xdotool"):  # servono per isolare la finestra
+            self.tool = shutil.which("maim") or shutil.which("scrot")
+        else:
+            self.tool = None
+        self.window: str | None = None
+        self.title = ""
+        self.ads: list[dict] = []
+        self.cards: dict[str, Path] = {}
+
+    def require(self) -> None:
+        if not self.command:
+            raise ConfigError(f"Brave non trovato (cercati: {', '.join(BRAVE_COMMANDS)})")
+        if not (self.wayland or os.environ.get("DISPLAY")):
+            raise ConfigError("browser_mode 'real_browser' richiede una sessione grafica")
+
+    def _pause(self) -> None:
+        time.sleep(random.uniform(self.cfg["delay_min_sec"], self.cfg["delay_max_sec"]))
+
+    @staticmethod
+    def _run(*command: str) -> str:
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return done.stdout if done.returncode == 0 else ""
+
+    def _windows(self) -> dict[str, str]:
+        """Finestre di Brave (id -> titolo), se possibile dalla più in basso alla più in alto."""
+        found = {}
+        # Alcuni window manager espongono solo _NET_CLIENT_LIST, senza ordine di sovrapposizione.
+        ids = next(filter(None, (re.findall(r"0x[0-9a-f]+", self._run("xprop", "-root", name))
+                                 for name in ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"))), [])
+        for window in ids:
+            info = self._run("xprop", "-id", window, "WM_CLASS", "_NET_WM_NAME")
+            if re.search(r"^WM_CLASS.*brave", info, re.I | re.M):
+                title = re.search(r'^_NET_WM_NAME.*? = "(.*)"$', info, re.M)
+                # Senza il contatore delle notifiche: "(2) Ad Library".
+                found[window] = re.sub(r"^\(\d+\)\s*", "", title.group(1)) if title else ""
+        return found
+
+    def open(self, url: str, library: bool = False) -> None:
+        """Apre l'URL e individua la finestra: è quella nuova o che ha cambiato titolo."""
+        isolate = bool(self.tool) and not self.wayland
+        before = self._windows() if isolate else {}
+        self.window = None
+        subprocess.Popen([self.command, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        self._pause()
+        if not isolate:
+            return
+        for _ in range(WINDOW_TRIES):
+            now = self._windows()
+            changed = [w for w, title in now.items() if before.get(w) != title]
+            named = [w for w, title in now.items() if library and LIBRARY_TITLE.search(title)]
+            if named or changed:
+                self.window = (named or changed)[-1]
+                break
+            time.sleep(1)
+        else:
+            return
+        self._run("xdotool", "windowactivate", "--sync", self.window)
+        self._pause()  # caricamento
+        self.title = self._windows().get(self.window, "")
+
+    def shot(self, path: Path) -> bool:
+        path.unlink(missing_ok=True)
+        if not self.tool:
+            return False
+        if self.wayland:
+            self._run(self.tool, str(path))  # grim non isola la finestra: tutto lo schermo
+        else:
+            # Se l'utente ha cambiato scheda, non fotografare altre sue pagine.
+            if not self.window or self._windows().get(self.window) != self.title:
+                log("  la scheda aperta dallo script non è più in primo piano: screenshot saltato")
+                return False
+            if Path(self.tool).name == "maim":
+                self._run(self.tool, "-i", str(int(self.window, 16)), str(path))
+            else:
+                self._run("xdotool", "windowactivate", "--sync", self.window)
+                self._run(self.tool, "-u", str(path))
+        return path.exists() and path.stat().st_size > 0
+
+    # Interfaccia usata da run_pipeline, dopo la trascrizione di Claude.
+
+    def search(self, url: str) -> list[dict]:
+        return self.ads
+
+    def capture_card(self, ad_id: str, path: Path) -> bool:
+        """Riusa lo screenshot della ricerca: nessuna altra richiesta a Meta."""
+        if ad_id not in self.cards:
+            return False
+        shutil.copyfile(self.cards[ad_id], path)
+        return True
+
+    def landing(self, url: str, folder: Path, record: dict) -> None:
+        self.open(url)
+        path = folder / "landing_top.png"
+        if self.shot(path):
+            record["files"]["landing_top"] = path.name
+            record["landing_status"] = "screenshot"
+        else:
+            record["landing_status"] = "screenshot_manuale"
+            log(f"  screenshot da fare a mano: {url}\n  salvalo come {path}")
+
+    def resolve(self, url: str) -> str:
+        return url
+
+
+def read_transcription(path: Path, screens: Path) -> tuple[str | None, list[dict], dict[str, Path]]:
+    """Legge le inserzioni che Claude ha trascritto dagli screenshot."""
+    data = read_json(path)
+    blocked, rows = data.get("blocked"), data.get("ads")
+    if blocked is not None and (not isinstance(blocked, str) or not blocked.strip()):
+        raise ConfigError(f"{path}: 'blocked' deve essere null o il motivo del blocco")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ConfigError(f"{path}: 'ads' deve essere una lista di oggetti")
+    ads, cards, problems = [], {}, []
+    for number, row in enumerate(rows, 1):
+        link = _text(row.get("landing"))
+        if link and "://" not in link:  # la scheda mostra spesso solo il dominio
+            link = f"https://{link.lower()}"
+        ad = normalize_ad({
+            "ad_archive_id": row.get("ad_id"),
+            "page_name": row.get("page_name"),
+            "start_date": row.get("start_date"),
+            "publisher_platform": row.get("platforms"),
+            "snapshot": {"title": row.get("title"), "body": row.get("body"), "cta_text": row.get("cta"),
+                         "link_url": link},
+        })
+        name = row.get("screenshot")
+        if ad is None:
+            problems.append(f"inserzione {number}: 'ad_id' (solo cifre) o 'start_date' (AAAA-MM-GG) non validi")
+        elif not isinstance(name, str) or Path(name).name != name or not (screens / name).is_file():
+            problems.append(f"inserzione {number}: 'screenshot' non trovato in {screens}")
+        else:
+            ads.append(ad)
+            cards[ad["ad_id"]] = screens / name
+    if problems:
+        raise ConfigError(f"{path}:\n  - " + "\n  - ".join(problems))
+    return blocked, ads, cards
+
+
 # --------------------------------------------------------------------------- report
 
 def md(text) -> str:
@@ -1068,6 +1240,12 @@ def check_only(cfg: dict, query: str, headless: bool) -> int:
     url = build_search_url(cfg, query, date.today())
     print(f"URL: {url}")
     print(f"Output: {Path(cfg['output_dir']).expanduser().resolve()}")
+    if cfg["browser_mode"] == "real_browser":
+        real = RealBrowserSource(cfg)
+        real.require()
+        print(f"Browser: {real.command}\nScreenshot: {real.tool or 'nessuno strumento, da fare a mano'}")
+        print("Status HTTP: non disponibile con real_browser (nessuna pagina aperta)")
+        return EXIT_OK
     print(f"Profilo browser: {cfg['user_data_dir'].strip() or 'temporaneo'}", flush=True)
     try:
         with BrowserSource(cfg, headless) as source:
@@ -1086,19 +1264,74 @@ def check_only(cfg: dict, query: str, headless: bool) -> int:
     return EXIT_OK if status is not None and status < 400 else EXIT_ERROR
 
 
-def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
-    today = date.today()
-    report = new_report(cfg, query, today, dry_run)
+def open_search(cfg: dict, query: str) -> int:
+    """real_browser, fase 1: apre la ricerca e la fotografa mentre l'utente scorre."""
+    source = RealBrowserSource(cfg)
+    source.require()
+    report = new_report(cfg, query, date.today(), False)
     output_dir = Path(cfg["output_dir"]).expanduser().resolve()
-    demo = DryRunSource(query, today) if dry_run else None
+    screens = output_dir / "screens" / report["run_id"]
+    screens.mkdir(parents=True, exist_ok=True)
+    report.update(browser_mode="real_browser", screenshots=[])
     log(f"URL: {report['search_url']}")
+    if source.wayland and source.tool:
+        log("Avviso: su Wayland viene fotografato tutto lo schermo. Chiudi le finestre private.")
     code = EXIT_OK
     try:
-        if demo:
-            run_pipeline(demo, cfg, query, today, report, output_dir)
-        else:
-            with BrowserSource(cfg, headless) as source:
-                run_pipeline(source, cfg, query, today, report, output_dir)
+        source.open(report["search_url"], library=True)
+        log("Scorri lentamente i risultati in Brave e resta su quella scheda.")
+        for number in range(1, SEARCH_SHOTS + 1):
+            name = f"search_{number:02d}.png"
+            if source.shot(screens / name):
+                report["screenshots"].append(name)
+                log(f"  screenshot {number}/{SEARCH_SHOTS}")
+            elif not source.tool or not (source.wayland or source.window):
+                break  # nessuno strumento o finestra non trovata: si passa a mano
+            if number < SEARCH_SHOTS:
+                source._pause()
+        report["status"] = "da_leggere"
+    except KeyboardInterrupt:
+        report.update(status="interrotto_utente", stop_reason="interruzione manuale")
+        code = EXIT_INTERRUPTED
+    raw_path = output_dir / f"{report['run_id']}-raw.json"
+    write_atomic(raw_path, to_json(report))
+    print(f"Raccolta: {report['status']}, {len(report['screenshots'])} screenshot")
+    print(f"Screenshot: {screens}\nRaccolta grezza: {raw_path}")
+    if not report["screenshots"]:
+        print("SCREENSHOT MANUALI: fotografa i risultati in Brave e salvali nella cartella sopra "
+              "come search_01.png, search_02.png, ...")
+    print(f"Prossimo passo: trascrivi le inserzioni in {screens / 'ads.json'}, poi esegui --import-ads.")
+    return code
+
+
+def import_ads(cfg: dict, raw_path: Path) -> int:
+    """real_browser, fase 2: inserzioni trascritte -> candidati e screenshot delle landing."""
+    report = read_json(raw_path)
+    if report.get("kind") != "raccolta_grezza" or report.get("browser_mode") != "real_browser":
+        raise ConfigError(f"{raw_path} non è una raccolta fatta con browser_mode 'real_browser'")
+    output_dir = raw_path.parent
+    screens = output_dir / "screens" / report["run_id"]
+    source = RealBrowserSource(cfg)
+    blocked, source.ads, source.cards = read_transcription(screens / "ads.json", screens)
+    if not blocked:
+        source.require()
+    report.update(status="in_corso", stop_reason=None, attempted_url=None, candidates=[])
+
+    def job() -> None:
+        if blocked:
+            error = BlockedError(blocked)
+            error.url = report["search_url"]
+            raise error
+        run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
+
+    return collect(report, output_dir, job)[0]
+
+
+def collect(report: dict, output_dir: Path, job) -> tuple[int, Path]:
+    """Esegue la raccolta e salva sempre il file grezzo, anche se si interrompe."""
+    code = EXIT_OK
+    try:
+        job()
     except ConfigError:
         raise
     except BlockedError as exc:
@@ -1117,11 +1350,29 @@ def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
     write_atomic(raw_path, to_json(report))
     print(f"Raccolta: {report['status']}, {len(report['candidates'])} candidati")
     print(f"Cartelle: {output_dir / 'candidates'}\nRaccolta grezza: {raw_path}")
+    if report["candidates"] and not report["dry_run"]:
+        print("Prossimo passo: classifica ogni candidato, poi esegui --finalize con la raccolta grezza.")
+    return code, raw_path
+
+
+def execute(cfg: dict, query: str, dry_run: bool, headless: bool) -> int:
+    today = date.today()
+    report = new_report(cfg, query, today, dry_run)
+    output_dir = Path(cfg["output_dir"]).expanduser().resolve()
+    demo = DryRunSource(query, today) if dry_run else None
+    log(f"URL: {report['search_url']}")
+
+    def job() -> None:
+        if demo:
+            run_pipeline(demo, cfg, query, today, report, output_dir)
+        else:
+            with BrowserSource(cfg, headless) as source:
+                run_pipeline(source, cfg, query, today, report, output_dir)
+
+    code, raw_path = collect(report, output_dir, job)
     if demo and code == EXIT_OK:
         demo.classify(report["candidates"], output_dir)
         return finalize(raw_path)
-    if report["candidates"]:
-        print("Prossimo passo: classifica ogni candidato, poi esegui --finalize con la raccolta grezza.")
     return code
 
 
@@ -1130,6 +1381,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", help="keyword o nicchia da cercare")
     parser.add_argument("--finalize", metavar="RACCOLTA",
                         help="crea il report finale da un file -raw.json già classificato")
+    parser.add_argument("--import-ads", metavar="RACCOLTA",
+                        help="real_browser: crea i candidati dalle inserzioni trascritte in ads.json")
     parser.add_argument("--config", help=f"config alternativa (predefinita: {DEFAULT_CONFIG})")
     parser.add_argument("--dry-run", action="store_true", help="prova la pipeline con dati fittizi, senza browser")
     parser.add_argument("--check-only", action="store_true",
@@ -1137,9 +1390,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
     parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
     args = parser.parse_args(argv)
-    if args.set_name is None and args.finalize is None and not (args.query or "").strip():
-        parser.error("serve --query (oppure --finalize o --set-name)")
-    if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None):
+    if args.set_name is None and args.finalize is None and args.import_ads is None and not (args.query or "").strip():
+        parser.error("serve --query (oppure --import-ads, --finalize o --set-name)")
+    if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None
+                            or args.import_ads is not None):
         parser.error("--check-only si usa solo con --query")
 
     try:
@@ -1149,11 +1403,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.finalize is not None:
             return finalize(Path(args.finalize).expanduser().resolve())
         cfg = load_config(resolve_config_path(args.config))
+        if args.import_ads is not None:
+            return import_ads(cfg, Path(args.import_ads).expanduser().resolve())
         no_display = sys.platform.startswith("linux") and not (
             os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
         headless = args.headless or no_display
         if args.check_only:
             return check_only(cfg, args.query.strip(), headless)
+        if cfg["browser_mode"] == "real_browser" and not args.dry_run:
+            return open_search(cfg, args.query.strip())
         return execute(cfg, args.query.strip(), args.dry_run, headless)
     except ConfigError as exc:
         log(f"Errore: {exc}")
