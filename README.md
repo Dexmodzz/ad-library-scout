@@ -43,8 +43,8 @@ Apri Claude Code in qualsiasi cartella e scrivi:
 ```
 
 - **Primo avvio:** ti chiede solo come vuoi essere chiamato.
-- **Avvii successivi:** ti saluta e chiede cosa cercare.
-- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEED IN BACKGROUND` (browser invisibile), `PROCEED WITH LIVE PREVIEW` (con anteprima dal vivo), `CHANGE KEYWORD`, `CANCEL`.
+- **Avvii successivi:** ti saluta e apre un menu: `SEARCH BY KEYWORD` se hai già la keyword, `SEARCH BY PROJECT IDEA` per descrivere cosa vuoi vendere (digitale o fisico, per chi, in quale nicchia) e farti proporre la keyword.
+- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEED IN BACKGROUND` (browser invisibile), `PROCEED WITH LIVE PREVIEW` (con anteprima dal vivo), `CHANGE KEYWORD`, `CANCEL`. Se sei partito da una descrizione, al posto di `CANCEL` c'è `CHANGE PROJECT IDEA` e si annulla con Esc.
 - **Durante la ricerca:** una barra fissa sopra il prompt mostra passo, percentuale e tempo (`[3/8] Apro la libreria ███▌░░░  14%  00m28s`) e avanza da sola, senza altre domande fino al resoconto.
 
 Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.

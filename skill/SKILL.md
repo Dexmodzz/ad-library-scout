@@ -15,15 +15,15 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 
 - Non chiedere MAI lingua, paese, piattaforme, finestra di 3 mesi, soglia di 14 giorni o numero di prodotti (5): sono già fissi nella config.
 - NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma.
-- Dopo una voce PROCEED vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o chiudere il turno tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
+- Dopo una voce PROCEED vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o aspettare risposte tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
 - Una sola ricerca alla volta. Non avviare mai due istanze dello script.
 
-- Non chiedere se il prodotto è fisico o digitale: lo stabilisci tu al passo 5.
+- Non chiedere con una domanda a parte se il prodotto è fisico o digitale: vale ciò che l'utente scrive nella descrizione del progetto, altrimenti lo stabilisci tu al passo 5.
 - Il passo 5 è OBBLIGATORIO: non presentare mai prodotti presi dalla raccolta grezza senza averli letti e classificati.
 
 ## Argomenti
 
-La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con anteprima, si sceglie nel menu del passo 3. Un eventuale testo dopo il comando è la keyword: passa direttamente al passo 3.
+La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con anteprima, si sceglie nel menu del passo 3. Un eventuale testo dopo il comando è la keyword: salta il menu del passo 2 e passa direttamente al passo 3.
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
@@ -45,17 +45,39 @@ Leggi la config. Se `user_name` è vuoto, chiedi solo: "Come vuoi che ti chiami?
 
 Non chiedere altro, poi vai al passo 2.
 
-### 2. Saluto e keyword
+### 2. Saluto e punto di partenza
 
-Saluta l'utente usando `user_name` e chiedi SOLO:
+Saluta l'utente usando `user_name` e, nello stesso turno, apri un menu con AskUserQuestion: una sola domanda, scelta singola, header `Partenza`, testo `Da dove partiamo?` e queste opzioni, in quest'ordine:
 
-> Cosa cerchiamo oggi nella Meta Ad Library? (keyword o nicchia)
+1. `SEARCH BY KEYWORD`: hai già la parola chiave da cercare
+2. `SEARCH BY PROJECT IDEA`: descrivi cosa vuoi vendere e la keyword la trovo io
+
+- **SEARCH BY KEYWORD:** chiedi SOLO "Quale keyword cerchiamo?", poi vai al passo 3.
+- **SEARCH BY PROJECT IDEA:** chiedi SOLO "Descrivi in due parole cosa vuoi vendere: digitale o fisico, per chi e in quale nicchia.", poi trova la keyword come indicato sotto.
+- **Testo libero:** se è una keyword vai al passo 3; se descrive un progetto trova la keyword.
+- **Menu chiuso senza scegliere:** scrivi "Ricerca annullata." e termina.
+
+#### Dalla descrizione alla keyword
+
+Non fare altre domande: se manca un dettaglio, fai l'ipotesi più ragionevole e dichiarala nel riepilogo. Chiedi un chiarimento, una volta sola, unicamente se non si capisce cosa si vende.
+
+Trova 4 keyword adatte alla Ad Library, scegli la migliore e tieni le altre tre come alternative:
+
+- in inglese americano, di 2-3 parole: le parole che un venditore scriverebbe nell'inserzione, non la traduzione letterale della descrizione;
+- il nome concreto del prodotto, con la nicchia solo se restringe davvero ("budget planner", "dog car seat"), non un tema o un beneficio ("productivity", "happy pets");
+- né così ampia da portare grandi marchi, né così rara da non dare inserzioni;
+- coerente con il tipo indicato: per un prodotto digitale usa il formato venduto (template, planner, course, ebook, printable);
+- diverse tra loro, non sinonimi con una parola cambiata, e senza marchi registrati.
+
+La scelta si basa sulla tua conoscenza, non su dati di Meta: non dichiarare volumi di ricerca o numero di inserzioni.
 
 ### 3. Conferma
 
-Mostra questo riepilogo. Se la config è stata modificata a mano, usa i suoi valori.
+Mostra questo riepilogo. Le righe `Progetto` e `Perché questa keyword` compaiono solo se la ricerca parte da una descrizione. Se la config è stata modificata a mano, usa i suoi valori.
 
+> **Progetto:** <descrizione in una riga, con tipo digitale o fisico e nicchia>
 > **Keyword:** <keyword>
+> **Perché questa keyword:** <una frase in italiano, con il significato della keyword>
 > **Lingua / paese:** inglese (`US`)
 > **Piattaforme:** solo Facebook e Instagram
 > **Stato:** inserzioni attive
@@ -68,13 +90,16 @@ Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (
 1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; la barra sopra il prompt mostra l'avanzamento
 2. `PROCEED WITH LIVE PREVIEW`: come sopra, ma un riquadro mostra dal vivo cosa fa la skill
 3. `CHANGE KEYWORD`: scegli un'altra parola chiave
-4. `CANCEL`: chiudi la skill senza cercare
+4. Se la ricerca parte da una descrizione, `CHANGE PROJECT IDEA`: riscrivi la descrizione e trovo un'altra keyword. Altrimenti `CANCEL`: chiudi la skill senza cercare
+
+Il menu accetta al massimo 4 voci: quando c'è `CHANGE PROJECT IDEA`, `CANCEL` non compare. In quel caso aggiungi alla domanda "(Esc per annullare)".
 
 Scrivi le etichette esattamente così, in inglese e in maiuscolo.
 
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
-- **CHANGE KEYWORD:** chiedi di nuovo solo la keyword (passo 2, senza saluto), poi mostra il nuovo riepilogo e il menu.
+- **CHANGE KEYWORD:** se la ricerca parte da una keyword, chiedi solo la nuova keyword. Se parte da una descrizione, apri un menu con header `Keyword`, testo `Quale keyword uso?` e le tre alternative come opzioni, in maiuscolo, ognuna con il significato in italiano; una keyword scritta a mano va bene. Poi mostra il nuovo riepilogo e il menu, mantenendo il progetto.
+- **CHANGE PROJECT IDEA:** chiedi di nuovo solo la descrizione, trova una nuova keyword e mostra il nuovo riepilogo e il menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
 - **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
@@ -82,7 +107,7 @@ Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la
 
 ### 4. Esecuzione
 
-Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
+Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
 2. Avvia in background (vedi "Avanzamento"):
@@ -161,7 +186,7 @@ Poi scrivi `candidates/<id>/classification.json`:
 
 - **`product_name`**: nome breve e concreto di ciò che si vende, non lo slogan dell'inserzione ("50% OFF" non è un nome).
 - **`already_shown`**: i prodotti devono essere sempre nuovi. Lo script scarta già da solo le inserzioni e le landing identiche a quelle dei report precedenti. Se in `meta.json` la lista `previous_products` non è vuota, lo stesso venditore ti ha già dato un prodotto: confronta nome, testo e immagini e metti `true` se è lo stesso prodotto, anche con titolo, colore o offerta diversi; `false` se è davvero un altro. Metti `true` anche per i doppioni dentro la stessa ricerca, tenendo solo il candidato migliore. Spiega il confronto in `reason_keep_or_drop`.
-- **`keyword_relevance`** (intero 0-100): coerenza reale tra il prodotto venduto e la keyword. Conta cosa si vende, non la presenza della parola nel testo. 90-100 = è proprio quel prodotto; 65-89 = variante o prodotto della stessa nicchia; sotto 65 = solo affine o fuori tema.
+- **`keyword_relevance`** (intero 0-100): coerenza reale tra il prodotto venduto e la keyword. Conta cosa si vende, non la presenza della parola nel testo. 90-100 = è proprio quel prodotto; 65-89 = variante o prodotto della stessa nicchia; sotto 65 = solo affine o fuori tema. Se la ricerca parte da una descrizione, valuta la coerenza con il progetto: un prodotto del tipo sbagliato (fisico invece di digitale o viceversa) o per un'altra nicchia resta sotto 65, e `reason_keep_or_drop` lo dice.
 - **`is_small_or_mid_store`**: `true` per piccoli e medi e-commerce, store di nicchia, creator indipendenti. `false` per grandi aziende, catene, marketplace giganti (Amazon, Walmart, Target, ecc.), banche, assicurazioni, agenzie, cliniche, cataloghi generici. `page_like_count` è solo un indizio.
 - **`product_type`**: `"physical"`, `"digital"` oppure `"other"` (servizi, consulenze, app gratuite, eventi, altro).
 - **`has_real_offer`**: `true` solo se vende un prodotto singolo con prezzo o checkout chiaro.
