@@ -31,6 +31,8 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
+`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` con l'ultimo report reale.
+
 ## Avanzamento
 
 Una barra fissa sopra il prompt (mod `ad-library-progress`) mostra da sola passo, percentuale e tempo, anche mentre leggi e classifichi. Quindi non scrivere mai barre, righe `[n/8]` o percentuali in chat, e non controllare a intervalli l'avanzamento.
@@ -237,6 +239,18 @@ Per ogni prodotto idoneo indica: tipo (**fisico** `physical` o **digitale** `dig
 - `comments_status: "da_verificare_commenti"`: la Ad Library non mostra i commenti. Dai il link diretto e invita a controllare a mano la soglia `min_comments`. Non inventare mai un numero di commenti.
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
 - Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", suggerisci una keyword diversa.
+
+### 8. Menu finale
+
+Solo dopo un report reale completato (non con `--dry-run`), apri un menu con AskUserQuestion, header `Next`, domanda `What do you want to do next?`:
+
+1. `CREATE A SITE WITH BASE44`: Build a site to sell one of these products
+2. `DONE`: Finish here; the report stays saved
+3. `START OVER`: Start a new search
+
+- **CREATE A SITE WITH BASE44:** leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, passando il percorso del report JSON appena creato.
+- **DONE**, o menu chiuso: saluta e termina.
+- **START OVER:** dimentica keyword e progetto e riparti dal menu del passo 2. Non cancellare i report: servono a non riproporre gli stessi prodotti.
 
 ## Sicurezza
 

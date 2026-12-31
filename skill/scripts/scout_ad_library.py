@@ -1100,10 +1100,10 @@ class BrowserSource:
 # ------------------------------------------------------------------- avanzamento
 
 def step_row(step: int, percent: int, seconds: float, detail: str = "") -> str:
-    """Riga in stile gestore di pacchetti: [1/8] Apro la libreria  45% |█████░░░| 00m12s."""
+    """Riga in stile gestore di pacchetti: [1/8] Apro la libreria  45% |█████░░░| 00m12s  14:03:27."""
     bar = "█" * (percent // 5) + "░" * (20 - percent // 5)
     row = f"[{step}/{TOTAL_STEPS}] {STEPS[step - 1]:<26}{percent:3d}% |{bar}| {int(seconds) // 60:02d}m{int(seconds) % 60:02d}s"
-    return f"{row}  {detail}".rstrip()
+    return f"{row}  {datetime.now():%H:%M:%S}  {detail}".rstrip()
 
 
 # Letto ogni secondo dal mod ad-library-progress, che disegna la barra fissa in Claude Code.
