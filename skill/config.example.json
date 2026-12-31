@@ -16,5 +16,6 @@
   "pause_between_ads_max_sec": 35,
   "output_dir": "~/.local/share/ad-library-scout/output",
   "browser_mode": "playwright",
+  "isolated_display": true,
   "user_data_dir": "~/.local/share/ad-library-scout/browser-profile"
 }
