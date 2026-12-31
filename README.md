@@ -67,13 +67,13 @@ To remove it: `claude plugin uninstall ad-library-progress@ad-library-scout`.
 After the report, a menu offers `CREATE A SITE WITH BASE44`, `DONE` and `START OVER`. The first option follows `skill/SITE_BUILDER.md`: Claude picks up a product from the report, asks for a short brief and edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server). To go straight there with the latest report, type `/ad-library-scout --site`.
 
 - A Base44 **Builder plan** or higher is required.
-- You connect the server yourself, once; the skill never edits your Claude Code configuration:
+- You connect the server once. The skill opens a terminal with this command already typed; you press Enter and sign in from the browser:
 
   ```bash
-  claude mcp add --transport http base44 https://app.base44.com/mcp --scope user
+  claude mcp add --transport http base44 https://app.base44.com/mcp --scope user; claude mcp login base44
   ```
 
-  Then type `/mcp` in Claude Code, select `base44`, choose **Authenticate** and also grant sandbox access (`sandbox:write`).
+  Also grant sandbox access (`sandbox:write`) when you sign in. Then choose `MCP CONNECTED`: the skill checks the connection itself.
 - The skill saves a checkpoint before and after its changes. It does not publish the app; you turn on Stripe and email in Base44.
 
 ## Quick test
