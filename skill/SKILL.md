@@ -14,7 +14,7 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 ## Regole fisse
 
 - Non chiedere MAI lingua, paese, piattaforme, finestra di 3 mesi, soglia di 14 giorni o numero di prodotti (5): sono già fissi nella config.
-- NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma.
+- NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma. Unica eccezione: le ricerche successive avviate dal passo 8, dove la scelta dell'utente vale come conferma.
 - Dopo una voce PROCEED vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o aspettare risposte tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
 - Una sola ricerca alla volta. Non avviare mai due istanze dello script.
 
@@ -31,7 +31,7 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
-`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` con l'ultimo report reale. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
+`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, senza mostrare prodotti né aprire vecchi report. Se è seguito da `<run_id> <rank>`, riprende un prodotto già scelto. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
 
 ## Avanzamento
 
@@ -240,17 +240,49 @@ Per ogni prodotto idoneo indica: tipo (**fisico** `physical` o **digitale** `dig
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
 - Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", suggerisci una keyword diversa.
 
-### 8. Menu finale
+### 8. Scelta del prodotto
 
-Solo dopo un report reale completato (non con `--dry-run`), apri un menu con AskUserQuestion, header `Next`, domanda `What do you want to do next?`:
+Solo dopo una ricerca reale (non con `--dry-run`). Non nominare Base44 prima che l'utente abbia scelto un prodotto. Le domande di questo passo seguono la lingua dell'utente: in italiano sono identiche a quelle scritte qui. Le etichette restano in inglese.
 
-1. `CREATE A SITE WITH BASE44`: Build a site to sell one of these products
-2. `DONE`: Finish here; the report stays saved
-3. `START OVER`: Start a new search
+**a) Quale prodotto.** Con almeno un prodotto idoneo apri un menu con AskUserQuestion, header `Product`. La domanda contiene la lista numerata completa, una riga per prodotto con ritorni a capo reali; `NONE` è sempre l'ultima riga:
 
-- **CREATE A SITE WITH BASE44:** leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, passando il percorso del report JSON appena creato. Anche qui, se Base44 non è collegato, la guida in 3 step viene sempre prima del menu di attesa.
-- **DONE**, o menu chiuso: saluta e termina.
-- **START OVER:** dimentica keyword e progetto e riparti dal menu del passo 2. Non cancellare i report: servono a non riproporre gli stessi prodotti.
+```text
+Quale prodotto ti interessa?
+
+1. <nome> (<digitale o fisico>, <venditore>)
+2. ...
+NONE — Non mi interessa nessuno
+```
+
+Voci del menu: i primi 3 prodotti (etichetta `<numero>. <nome breve>`), poi `NONE`: I am not interested in any of these. Il menu accetta 4 voci: con 4 o 5 prodotti aggiungi in fondo alla domanda "Per il 4 o il 5 scrivi il numero nell'ultima voce." e accetta il numero scritto a mano.
+
+- **Prodotto scelto:** vai al punto b.
+- **NONE:** vai al punto c.
+- **Menu chiuso o "basta":** ricorda il percorso del report e termina.
+
+Con zero prodotti idonei salta il punto a e vai al punto c.
+
+**b) Conferma.** Menu con header `Site`, nome del prodotto nella prima riga della domanda e poi: `Vuoi creare il sito su Base44 per questo prodotto?`
+
+1. `YES`: Continue with this product
+2. `BACK TO LIST`: Choose another product
+3. `DONE`: Finish here; the report stays saved
+
+Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` (caso A), passando `run_id` e `rank` del prodotto.
+
+**c) Altri prodotti.** Menu con header `Search again` e domanda `Te ne cerco altri? Vuoi mantenere la stessa keyword oppure la vuoi cambiare?`
+
+1. `KEEP SAME KEYWORD`: Search again for "<keyword>" and show only new products
+2. `CHANGE KEYWORD`: Enter another keyword
+3. `DONE`: Finish here; the report stays saved
+
+- **KEEP SAME KEYWORD:** rilancia subito il passo 4 con la stessa keyword e la stessa modalità (con o senza anteprima), senza riepilogo né altro menu. Lo script legge i report salvati, esclude i prodotti già mostrati e scorre più risultati; al passo 5 usa `already_shown` per lo stesso prodotto con un altro titolo.
+- **CHANGE KEYWORD:** chiedi solo la nuova keyword e avvia subito il passo 4 con quella, nella stessa modalità. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
+- **DONE**, o menu chiuso: ricorda i percorsi dei report e termina.
+
+Dopo ogni nuova ricerca presenta il report (passo 7) e riparti dal punto a, finché l'utente sceglie un prodotto o termina. Se la stessa keyword non dà più prodotti nuovi, dillo e consiglia di cambiarla. Non cancellare mai i report: servono a non riproporre gli stessi prodotti.
+
+Se Meta ha bloccato la ricerca (codice 3) non offrire il punto c: vale la regola di aspettare alcune ore. I prodotti idonei già raccolti si possono comunque scegliere.
 
 ## Sicurezza
 

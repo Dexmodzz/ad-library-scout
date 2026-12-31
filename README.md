@@ -64,7 +64,12 @@ To remove it: `claude plugin uninstall ad-library-progress@ad-library-scout`.
 
 ### Building a site with Base44
 
-After the report, a menu offers `CREATE A SITE WITH BASE44`, `DONE` and `START OVER`. The first option follows `skill/SITE_BUILDER.md`: you describe in your own words what you want to build (a product from the report, a new one, a style or a competitor link) and Claude edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server). To go straight there with the latest report, type `/ad-library-scout --site`.
+After the report you pick one of the products found, or `NONE`:
+
+- **A product:** the skill asks whether to build a Base44 site for it. If you confirm, it follows `skill/SITE_BUILDER.md`: you add style, price, language or a competitor link in your own words, and Claude edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server).
+- **`NONE`:** the skill searches again, with the same keyword (`KEEP SAME KEYWORD`, only products you have not seen) or a new one (`CHANGE KEYWORD`), until you choose a product or stop with `DONE`.
+
+To go straight to the site without a search, type `/ad-library-scout --site` and describe what you want to build.
 
 - A Base44 **Builder plan** or higher is required.
 - You connect the server once. The skill opens a terminal with this command already typed; you press Enter and sign in from the browser:
