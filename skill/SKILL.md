@@ -50,16 +50,29 @@ Non chiedere altro, poi vai al passo 2.
 Saluta l'utente usando `user_name` e, nello stesso turno, apri un menu con AskUserQuestion: una sola domanda, scelta singola, header `Partenza`, testo `Da dove partiamo?` e queste opzioni, in quest'ordine:
 
 1. `SEARCH BY KEYWORD`: hai già la parola chiave da cercare
-2. `SEARCH BY PROJECT IDEA`: descrivi cosa vuoi vendere e la keyword la trovo io
+2. `SEARCH BY PROJECT IDEA`: scrivi se è digitale o fisico, cosa vuoi vendere e per quale nicchia; la keyword la trovo io
 
 - **SEARCH BY KEYWORD:** chiedi SOLO "Quale keyword cerchiamo?", poi vai al passo 3.
-- **SEARCH BY PROJECT IDEA:** chiedi SOLO "Descrivi in due parole cosa vuoi vendere: digitale o fisico, per chi e in quale nicchia.", poi trova la keyword come indicato sotto.
+- **SEARCH BY PROJECT IDEA:** mostra questo messaggio, identico, e aspetta la risposta. Poi trova la keyword come indicato sotto.
+
+  > Descrivi il tuo progetto in una frase, in italiano, con queste tre cose:
+  >
+  > **1. Tipo:** digitale o fisico
+  > **2. Prodotto:** cosa vuoi vendere
+  > **3. Nicchia:** per chi è
+  >
+  > Esempi:
+  > - *digitale, un planner per studenti universitari*
+  > - *fisico, un accessorio per chi viaggia in auto con il cane*
+  >
+  > Non hai ancora un prodotto? Scrivi solo tipo e nicchia: lo propongo io.
+
 - **Testo libero:** se è una keyword vai al passo 3; se descrive un progetto trova la keyword.
 - **Menu chiuso senza scegliere:** scrivi "Ricerca annullata." e termina.
 
 #### Dalla descrizione alla keyword
 
-Non fare altre domande: se manca un dettaglio, fai l'ipotesi più ragionevole e dichiarala nel riepilogo. Chiedi un chiarimento, una volta sola, unicamente se non si capisce cosa si vende.
+Non fare altre domande: se manca un dettaglio, fai l'ipotesi più ragionevole e dichiarala nel riepilogo. Chiedi un chiarimento, una volta sola, unicamente se mancano sia il prodotto sia la nicchia (per esempio solo "digitale"): di' quali parti mancano e ripeti un esempio. Se manca solo il prodotto, proponine uno adatto alla nicchia.
 
 Trova 4 keyword adatte alla Ad Library, scegli la migliore e tieni le altre tre come alternative:
 
@@ -99,7 +112,7 @@ Scrivi le etichette esattamente così, in inglese e in maiuscolo.
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
 - **CHANGE KEYWORD:** se la ricerca parte da una keyword, chiedi solo la nuova keyword. Se parte da una descrizione, apri un menu con header `Keyword`, testo `Quale keyword uso?` e le tre alternative come opzioni, in maiuscolo, ognuna con il significato in italiano; una keyword scritta a mano va bene. Poi mostra il nuovo riepilogo e il menu, mantenendo il progetto.
-- **CHANGE PROJECT IDEA:** chiedi di nuovo solo la descrizione, trova una nuova keyword e mostra il nuovo riepilogo e il menu.
+- **CHANGE PROJECT IDEA:** mostra di nuovo lo stesso messaggio del passo 2, trova una nuova keyword e mostra il nuovo riepilogo e il menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
 - **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
