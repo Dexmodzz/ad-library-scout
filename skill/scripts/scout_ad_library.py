@@ -81,6 +81,8 @@ WHEEL_PIXELS = 132  # scorrimento massimo per scatto della rotella (Firefox; Chr
 PRODUCT_TYPES = ("physical", "digital", "other")
 
 # Mai piccoli store: esclusi prima della raccolta. Gli altri casi li valuta Claude.
+# Pagine e chat di Meta: non sono il sito del prodotto.
+META_HOSTS = ("facebook.com", "fb.com", "fb.me", "instagram.com", "messenger.com", "m.me", "whatsapp.com", "wa.me")
 GIANT_HOSTS = (
     "amazon.com", "amzn.to", "a.co", "walmart.com", "target.com", "ebay.com", "aliexpress.com",
     "alibaba.com", "temu.com", "shein.com", "bestbuy.com", "costco.com", "homedepot.com", "lowes.com",
@@ -382,15 +384,41 @@ def rank_candidates(ads: list[dict], query: str, today: date) -> list[dict]:
     return sorted(candidates, key=lambda c: c["score"], reverse=True)
 
 
+def candidate_folder(output_dir: Path, record: dict) -> Path:
+    """Una cartella per ricerca: la stessa inserzione trovata di nuovo non sovrascrive i file precedenti."""
+    folder = output_dir / "candidates" / record["run_id"] / record["id"]
+    old = output_dir / "candidates" / record["id"]  # raccolte fatte prima di questa struttura
+    return old if not folder.exists() and (old / "meta.json").exists() else folder
+
+
+def product_site_url(landing_url: str) -> str:
+    """Sito dell'inserzionista, oppure N/D. Un indirizzo di Meta non è mai il sito del prodotto."""
+    try:
+        parts = urlsplit(landing_url)
+        valid = parts.scheme in ("http", "https") and parts.hostname and not host_in(landing_url, META_HOSTS)
+    except ValueError:
+        valid = False
+    return landing_url if valid else "N/D"
+
+
+def free_name(taken, name: str) -> str:
+    """Aggiunge -2, -3... finché il nome è libero."""
+    number, candidate = 1, name
+    while taken(candidate):
+        number += 1
+        candidate = f"{name}-{number}"
+    return candidate
+
+
 def load_history(output_dir: Path, run_id: str) -> list[dict]:
     """Prodotti già mostrati nei report delle ricerche precedenti (esclusi i dry-run)."""
     shown = []
     for path in sorted(output_dir.glob("*.json")):
-        if path.name.endswith("-raw.json") or path.stem == run_id:
+        if path.name.endswith("-raw.json"):
             continue
         try:
             report = read_json(path)
-            if report.get("dry_run") is False:
+            if report.get("dry_run") is False and report["run_id"] != run_id:
                 shown += [{**{k: p[k] for k in ("ad_id", "product_name", "advertiser", "landing_url", "ad_library_url")},
                            "query": report["query"], "date": report["generated_at"][:10], "run_id": report["run_id"]} for p in report["products"]]
         except (ConfigError, KeyError, TypeError) as exc:
@@ -503,13 +531,13 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     log(f"Trovate {len(ads)} inserzioni di {len(ranked)} inserzionisti. Candidati grezzi: {len(candidates)}.")
 
     def save(record: dict) -> None:
-        write_atomic(output_dir / "candidates" / record["id"] / "meta.json", to_json(record))
+        write_atomic(output_dir / "candidates" / record["run_id"] / record["id"] / "meta.json", to_json(record))
 
     # Le schede si fotografano subito, finché la pagina dei risultati è aperta.
     for candidate in candidates:
         record = new_record(candidate, cfg, today, report)
         record["previous_products"] = same_seller(record, history)
-        folder = output_dir / "candidates" / record["id"]
+        folder = output_dir / "candidates" / record["run_id"] / record["id"]
         prepare_folder(folder)
         report["candidates"].append(record)
         save(record)
@@ -520,7 +548,7 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
         raise blocked
 
     for number, (candidate, record) in enumerate(zip(candidates, report["candidates"]), 1):
-        folder = output_dir / "candidates" / record["id"]
+        folder = output_dir / "candidates" / record["run_id"] / record["id"]
         page_id = candidate["sample"]["page_id"]
         source.position = (number, len(candidates))
         log(f"  candidato {number}/{len(candidates)}: {record['page_name']}")
@@ -590,7 +618,7 @@ def finalize(raw_path: Path) -> int:
 
     verdicts, problems = {}, []
     for record in raw["candidates"]:
-        folder = raw_path.parent / "candidates" / record["id"]
+        folder = candidate_folder(raw_path.parent, record)
         try:
             if read_json(folder / "meta.json").get("run_id") != raw["run_id"]:
                 raise ConfigError(f"{folder}: sovrascritta da una ricerca più recente, ripeti la ricerca")
@@ -634,7 +662,12 @@ def finalize(raw_path: Path) -> int:
         ],
         "discarded": discarded,
     })
-    json_path, md_path = (raw_path.parent / f"{raw['run_id']}{ext}" for ext in (".json", ".md"))
+    for item in report["products"] + report["discarded"]:
+        item["product_site_url"] = product_site_url(item["landing_url"])
+    folder = raw_path.parent
+    name = free_name(lambda n: any((folder / f"{n}{ext}").exists() for ext in (".json", ".md")), raw["run_id"])
+    json_path, md_path = folder / f"{name}.json", folder / f"{name}.md"
+    report["files"] = {"markdown": str(md_path), "json": str(json_path)}
     write_atomic(json_path, to_json(report))
     write_atomic(md_path, render_markdown(report))
 
@@ -660,7 +693,7 @@ def discarded_row(record: dict, verdict: dict, cause: str) -> dict:
 
 
 def build_product(rank: int, record: dict, verdict: dict, output_dir: Path, filters: dict) -> dict:
-    folder = output_dir / "candidates" / record["id"]
+    folder = candidate_folder(output_dir, record)
     landing_text = ""
     if record["files"]["landing_text"]:
         landing_text = (folder / record["files"]["landing_text"]).read_text(encoding="utf-8")
@@ -834,7 +867,7 @@ class DryRunSource:
         keys = ("keyword_relevance", "is_small_or_mid_store", "product_type", "has_real_offer", "reason_keep_or_drop")
         for record in records:
             verdict = self.SAMPLES[(int(record["id"]) - 100000) // 10][5]
-            write_atomic(output_dir / "candidates" / record["id"] / "classification.json",
+            write_atomic(output_dir / "candidates" / record["run_id"] / record["id"] / "classification.json",
                          to_json(dict(zip(keys, verdict))))
 
 
@@ -1650,9 +1683,12 @@ def md_link(url: str) -> str:
     return f"<{clean}>" if clean else "non rilevata"
 
 
-def md_links(item: dict) -> str:
-    links = [("inserzione", item["ad_library_url"]), ("landing", item["landing_url"])]
-    return ", ".join(f"[{name}](<{re.sub(r'[<>|]|[^!-~]', '', url)}>)" for name, url in links if url)
+def link_cells(item: dict) -> str:
+    """Le due colonne finali delle tabelle: inserzione e sito del prodotto, mai mescolati."""
+    site = item["product_site_url"]
+    pairs = (("inserzione", item["ad_library_url"]), (urlsplit(site).hostname or "", site))
+    return " | ".join("N/D" if url == "N/D" else f"[{label}](<{re.sub(r'[<>|]|[^!-~]', '', url)}>)"
+                      for label, url in pairs)
 
 
 def render_markdown(report: dict) -> str:
@@ -1679,15 +1715,17 @@ def render_markdown(report: dict) -> str:
     elif len(report["products"]) < f["target_ads"]:
         lines += [f"Trovati {len(report['products'])} prodotti su {f['target_ads']} richiesti.", ""]
     if report["products"]:
-        lines += ["## Prodotti idonei", "", "| # | Prodotto | Venditore | Perché | Link |", "|---|---|---|---|---|"]
-        lines += [f"| {p['rank']} | {md(p['product_name'])} | {md(p['advertiser'])} | {md(p['reason'])} | {md_links(p)} |"
-                  for p in report["products"]]
+        lines += ["## Prodotti idonei", "", "| # | Prodotto | Venditore | Perché | Link Ad Library | Link Sito Prodotto |",
+                  "|---|---|---|---|---|---|"]
+        lines += [f"| {p['rank']} | {md(p['product_name'])} | {md(p['advertiser'])} | {md(p['reason'])} | "
+                  f"{link_cells(p)} |" for p in report["products"]]
         lines.append("")
+    lines += [f"**File salvati:** `{report['files']['markdown']}` e `{report['files']['json']}`", ""]
     lines += ["## Scartati", ""]
     if report["discarded"]:
-        lines += ["| Prodotto | Venditore | Motivo | Link |", "|---|---|---|---|"]
+        lines += ["| Prodotto | Venditore | Motivo | Link Ad Library | Link Sito Prodotto |", "|---|---|---|---|---|"]
         lines += [f"| {md(d['product_name'])} | {md(d['advertiser'])} | **{md(d['cause'])}**: {md(d['reason'])} | "
-                  f"{md_links(d)} |" for d in report["discarded"]]
+                  f"{link_cells(d)} |" for d in report["discarded"]]
     else:
         lines.append("Nessuno.")
     lines += ["", "# Schede dei prodotti idonei", ""]
@@ -1701,11 +1739,11 @@ def render_markdown(report: dict) -> str:
             f"- Coerenza con la keyword: {p['keyword_relevance']}/100",
             f"- Motivo: {md(p['reason'])}",
             f"- Inserzionista: {md(p['advertiser'])}",
-            f"- Ad Library: {md_link(p['ad_library_url'])}",
+            f"- Link Ad Library: {md_link(p['ad_library_url'])}",
             f"- Piattaforme: {md(', '.join(p['platforms']) or 'non rilevate')}",
             f"- Inserzione più vecchia dell'inserzionista: {p['oldest_ad_start_date']} ({p['days_active']} giorni "
             f"attivi, verifica: `{p['verification_scope']}`): {md_link(p['oldest_ad_url'])}",
-            f"- Landing: {md_link(p['landing_url'])}",
+            f"- Link Sito Prodotto: " + ("N/D" if p["product_site_url"] == "N/D" else md_link(p["product_site_url"])),
             f"- Commenti: `{p['comments_status']}`, controllare che siano almeno {p['min_comments']}: "
             f"{md_link(p['comments_check_url'])}",
             f"- Screenshot e testi: `{p['candidate_dir']}`",
@@ -1737,9 +1775,12 @@ def render_markdown(report: dict) -> str:
 def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
     slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")[:50] or "ricerca"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    output_dir = Path(cfg["output_dir"]).expanduser().resolve()
+    run_id = free_name(lambda n: (output_dir / "screens" / n).exists() or any(output_dir.glob(f"{n}*.*")),
+                       f"{stamp}-{slug}" + ("-dry-run" if dry_run else ""))
     return {
         "kind": "raccolta_grezza",
-        "run_id": f"{stamp}-{slug}" + ("-dry-run" if dry_run else ""),
+        "run_id": run_id,
         "query": query,
         "dry_run": dry_run,
         "status": "in_corso",
@@ -1865,7 +1906,7 @@ def collect(report: dict, output_dir: Path, job) -> tuple[int, Path]:
     raw_path = output_dir / f"{report['run_id']}-raw.json"
     write_atomic(raw_path, to_json(report))
     print(f"Raccolta: {report['status']}, {len(report['candidates'])} candidati")
-    print(f"Cartelle: {output_dir / 'candidates'}\nRaccolta grezza: {raw_path}")
+    print(f"Cartelle: {output_dir / 'candidates' / report['run_id']}\nRaccolta grezza: {raw_path}")
     if report["candidates"] and not report["dry_run"]:
         print("Prossimo passo: classifica ogni candidato, poi esegui --finalize con la raccolta grezza.")
     return code, raw_path

@@ -67,7 +67,7 @@ To remove it: `claude plugin uninstall ad-library-progress@ad-library-scout`.
 
 After the report you pick one of the products found, or `NONE`:
 
-- **A product:** the skill asks whether to build a Base44 site for it. If you confirm, it follows `skill/SITE_BUILDER.md`: you add style, price, language or a competitor link in your own words, and Claude edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server).
+- **A product:** the skill asks whether to build a Base44 site for it. If you confirm, it follows `skill/SITE_BUILDER.md`: you add style, price, language or a competitor link in your own words, and Claude, using the advertiser's site as inspiration (never the Facebook ad link), edits an app in your Base44 account through its [MCP server](https://docs.base44.com/developers/backend/overview/mcp-server).
 - **`NONE`:** the skill searches again, with the same keyword (`KEEP SAME KEYWORD`, only products you have not seen) or a new one (`CHANGE KEYWORD`), until you choose a product or stop with `DONE`.
 
 To go straight to the site without a search, type `/ad-library-scout --site` and describe what you want to build.
@@ -171,9 +171,11 @@ A normal browser with a separate, empty profile runs on a virtual display: you c
 
 In `output_dir` you will find:
 
-- `<date>-<keyword>.json` and `.md`: the final report, with a table of suitable products and one of discarded products, each with a reason and links, followed by product type, relevance, links, days active, landing page, comment status and brief;
+- `<date>-<keyword>.json` and `.md`: the final report, with a table of suitable products and one of discarded products, each with a reason and two separate links: `Link Ad Library` (the ad) and `Link Sito Prodotto` (the advertiser's own site, or `N/D`). Details and a brief for each product follow;
 - `<date>-<keyword>-raw.json`: the raw collection;
-- `candidates/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` and `classification.json`.
+- `candidates/<run>/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` and `classification.json`.
+
+Every search creates new files. Existing ones are never overwritten: if a name is taken, `-2`, `-3` and so on is added.
 
 `verification_scope` tells you where the oldest ad was looked for: `inserzionista` (among the page's active ads) or `solo_ricerca` (only in the search results).
 
