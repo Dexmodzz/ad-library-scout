@@ -64,7 +64,7 @@ Hai già finito?
 Opzioni, in quest'ordine:
 
 1. `MCP CONNECTED`: I ran the command, signed in and base44 shows as connected
-2. `OPEN TERMINAL & COPY`: Open a new terminal and copy the command, ready to paste
+2. `OPEN TERMINAL & COPY`: Open a new terminal with the command already typed; just press Enter
 3. `CANCEL`: Stop here; the report stays saved
 
 La quarta voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non crearne una uguale. Se AskUserQuestion non è disponibile, scrivi le voci come testo e aggiungi `4) TYPE SOMETHING ELSE`.
@@ -72,12 +72,12 @@ La quarta voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non cre
 **c) Risposta:**
 
 - **MCP CONNECTED**, "fatto", "ok" o simili: ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui. Altrimenti di' cosa manca usando la tabella, poi ripeti guida e menu.
-- **OPEN TERMINAL & COPY:** esegui lo snippet qui sotto, riporta in una o due righe cosa è riuscito e riapri subito il menu, senza ripetere la guida. Se la copia non riesce, scrivi il comando in chat; se il terminale non si apre, chiedi di aprirlo a mano. Il comando lo incolla ed esegue l'utente.
+- **OPEN TERMINAL & COPY:** esegui lo snippet qui sotto, riporta in una o due righe cosa è riuscito e riapri subito il menu, senza ripetere la guida. Se la copia non riesce, scrivi il comando in chat; se il terminale non si apre, chiedi di aprirlo a mano. Di' all'utente che nel nuovo terminale il comando è già scritto: deve solo premere Invio, poi tornare qui per lo Step 2. L'Invio lo preme sempre l'utente. Il comando è anche negli appunti, come riserva.
 - **CANCEL:** scrivi il percorso del report e termina.
 - **Menu chiuso con Esc:** NON è un annullamento, l'utente sta scrivendo `/mcp`. Chiudi il turno senza altri menu e aspetta.
 - **Testo libero:** è una richiesta di aiuto o un errore incollato. Rispondi al problema con la tabella, poi ripeti guida e menu. Non eseguire tu il comando.
 
-Snippet per `OPEN TERMINAL & COPY`, da eseguire così com'è. Non esegue il comando e non modifica file:
+Snippet per `OPEN TERMINAL & COPY`, da eseguire così com'è. Scrive il comando nel terminale senza eseguirlo e non modifica file:
 
 ```bash
 cmd='claude mcp add --transport http base44 https://app.base44.com/mcp --scope user'
@@ -91,10 +91,17 @@ fi
 if [ "$copied" = no ] && command -v xsel >/dev/null; then
   printf %s "$cmd" | xsel -b -i >/dev/null 2>&1 && copied=xsel
 fi
+# Nel nuovo terminale il comando è già scritto, ma parte solo quando l'utente preme Invio.
+typed='echo "Premi Invio per collegare Base44 a Claude Code:"
+read -r -e -p "$ " -i "$1" line && eval "$line"
+echo; echo "Ora torna in Claude Code, digita /mcp, seleziona base44 e poi Authenticate."
+exec "${SHELL:-bash}"'
 opened=no
 for term in alacritty kitty ghostty gnome-terminal konsole xterm; do
   command -v "$term" >/dev/null || continue
-  (cd "$HOME" && exec nohup env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT "$term") >/dev/null 2>&1 &
+  case $term in gnome-terminal) run=--;; *) run=-e;; esac
+  (cd "$HOME" && exec nohup env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+    "$term" "$run" bash -c "$typed" bash "$cmd") >/dev/null 2>&1 &
   pid=$!
   sleep 1
   # Ancora aperto, oppure uscito senza errori perché ha passato la finestra a un altro processo.
