@@ -142,6 +142,8 @@ Con `YES` vai subito alla sezione 3. Con `NO` spiega che serve un piano Builder 
 
 ## 3. Brief
 
+Conserva in sessione il testo scritto qui dall'utente: è il brief che il popup di modifica mostrerà già compilato.
+
 Scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde liberamente nel prompt. Non aprire menu.
 
 **Caso A**, con il prodotto già scelto:
@@ -169,7 +171,8 @@ Scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde liberament
 
 1. **App:** mostra le app di `list_user_apps` in un menu (le 3 più recenti e `NEW APP`; le altre in elenco sopra). Con `NEW APP` usa `create_base44_app` con il brief, se disponibile, e aspetta la fine della creazione; altrimenti chiedi di creare un'app vuota su Base44 e di dirti il nome.
 2. **Lettura:** passa sempre l'`appId` scelto. Leggi la struttura con `list_directory`, poi `AGENTS.md` e il file delle route: `src/routes/` in un'app TanStack Start, `src/App.jsx` in un'app Vite. Non cambiare framework, router o file di configurazione della build.
-3. **Conferma:** riassumi in poche righe app, pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Riporta anche le ipotesi fatte su prezzo, stile e lingua. Menu: `PROCEED`, `CHANGE BRIEF` (torna al messaggio della sezione 3), `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla.
+3. **Conferma:** riassumi in poche righe app, pagine da creare e file da modificare. Se l'app ha già contenuti, di' cosa verrà sostituito. Riporta anche le ipotesi fatte su prezzo, stile e lingua. Menu: `PROCEED`, `CHANGE BRIEF`, `CHANGE APP`, `CANCEL`. Prima di `PROCEED` non scrivere nulla.
+   - `CHANGE BRIEF`: apri il popup con l'ultimo brief, come descritto in "Modifiche con popup" di `~/.claude/skills/ad-library-scout/SKILL.md` (`--mode multi --title 'Change brief'`). Con codice 0 aggiorna il brief, riassumi in poche righe cosa cambia e prosegui subito dal punto 4, senza riaprire il menu; chiedi conferma solo se il nuovo brief sostituisce contenuti dell'app non elencati prima. Con 10 tieni il brief e riapri questo menu.
 4. **Checkpoint iniziale:** `create_checkpoint` con nome `Before ad-library-scout`. Se fallisce, non modificare nulla e riporta l'errore.
 5. **Modifiche:** `edit_file` per i file esistenti (`dry_run: true` se la modifica è delicata), `write_file` per quelli nuovi. Usa `overwrite: true` solo su file già letti e compresi nella conferma. Pagina minima: titolo con il beneficio, prodotto, prezzo, contenuto dell'offerta, domande frequenti e pulsante di acquisto. Finché Stripe non è attivo il pulsante non deve simulare un pagamento.
 6. **Verifica:** se c'è `run_command`, esegui `npm run build` e correggi gli errori. Se non riesci, dillo: non dichiarare funzionante un'app che non compila.
@@ -190,6 +193,7 @@ Dopo ogni aggiornamento scrivi:
 > Scrivi "modifica <cosa cambiare>" per aggiornare direttamente l'app su Base44, oppure "done" per terminare.
 
 - **modifica ...** (o una richiesta equivalente): applica i punti 5-8 della sezione 4 alla stessa app. Chiedi conferma solo se la richiesta elimina pagine o dati.
+- **modifica** senza altro testo: apri il popup con l'ultimo brief o l'ultima richiesta di modifica. Con codice 0 applica subito il nuovo testo; con 10 non cambiare nulla e ripeti il messaggio qui sopra.
 - **done:** controlla che esista un checkpoint dopo l'ultima modifica, poi chiudi con:
 
 > Da attivare a mano in Base44: **Stripe** per i pagamenti e le **email** automatiche. L'app non è stata pubblicata: controlla l'anteprima e pubblicala da Base44 quando sei pronto.

@@ -1,7 +1,7 @@
 ---
 name: ad-library-scout
 description: Searches the Meta Ad Library for the 5 best physical or digital products for a keyword or project idea, sold by small and medium stores or creators on Facebook and Instagram (US, ads active for more than 14 days). Reads ads and landing pages, discards large companies and offers that are not real, and creates a report with briefs for a site and Stripe checkout. Use it when the user wants to do product research, find winning products to sell or analyse ads in the Meta Ad Library (in Italian too: ricerca prodotti, prodotti vincenti, analisi inserzioni).
-allowed-tools: Bash(~/.claude/skills/ad-library-scout/run.sh:*)
+allowed-tools: Bash(~/.claude/skills/ad-library-scout/run.sh:*), Bash(~/.claude/skills/ad-library-scout/scripts/edit_popup.py:*)
 ---
 
 # Ad Library Scout
@@ -14,7 +14,7 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 ## Regole fisse
 
 - Non chiedere MAI lingua, paese, piattaforme, finestra di 3 mesi, soglia di 14 giorni o numero di prodotti (5): sono già fissi nella config.
-- NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma. Unica eccezione: le ricerche successive avviate dal passo 8, dove la scelta dell'utente vale come conferma.
+- NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma. Eccezioni: una keyword modificata e inviata dal popup, e le ricerche successive avviate dal passo 8. Lì la scelta dell'utente vale come conferma.
 - Dopo una voce PROCEED vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o aspettare risposte tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
 - Una sola ricerca alla volta. Non avviare mai due istanze dello script.
 
@@ -32,6 +32,25 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
 `--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, senza mostrare prodotti né aprire vecchi report. Se è seguito da `<run_id> <rank>`, riprende un prodotto già scelto. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
+
+## Modifiche con popup
+
+Ricorda sempre in sessione l'ultimo valore inserito di keyword, project idea e brief Base44. Quando l'utente sceglie di modificarne uno, non chiedere il testo in chat: apri subito il popup già compilato con il valore attuale, in primo piano e con `timeout` 600000. Il valore passa da stdin, così virgolette e apostrofi non danno problemi:
+
+```bash
+~/.claude/skills/ad-library-scout/scripts/edit_popup.py --mode single --title 'Change keyword' --text 'ISTRUZIONI' <<'FINE_TESTO'
+VALORE ATTUALE
+FINE_TESTO
+```
+
+`--mode single` per la keyword, `--mode multi` per project idea e brief. Il controllo sul testo non modificato lo fa lo script.
+
+| Codice | Cosa fare |
+|---|---|
+| 0 | stdout è il nuovo valore: aggiornalo in sessione e prosegui subito |
+| 10 | Annullato: tieni il valore precedente e riapri il menu da cui si è partiti, senza altri commenti |
+| 11 | Nessuna finestra disponibile: scrivi in chat il valore attuale (di' se è anche negli appunti) e chiedi quello nuovo, oppure `cancella`. Se il testo è vuoto o uguale al precedente non proseguire: scrivi "Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword o la project idea sia giusta così com'è, oppure modificala e premi Invia." e chiedi di nuovo |
+| altro | Riporta l'errore e procedi come per 11 |
 
 ## Avanzamento
 
@@ -117,8 +136,8 @@ Scrivi etichette e descrizioni esattamente così, in inglese; le etichette in ma
 
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
-- **CHANGE KEYWORD:** se la ricerca parte da una keyword, chiedi solo la nuova keyword. Se parte da una descrizione, apri un menu con header `Keyword`, testo `Which keyword should I use?` e le tre alternative come opzioni, in maiuscolo, ognuna con una breve spiegazione in inglese; una keyword scritta a mano va bene. Poi mostra il nuovo riepilogo e il menu, mantenendo il progetto.
-- **CHANGE PROJECT IDEA:** mostra di nuovo lo stesso messaggio del passo 2, trova una nuova keyword e mostra il nuovo riepilogo e il menu.
+- **CHANGE KEYWORD:** apri il popup `single` con la keyword attuale. Se la ricerca parte da una descrizione, in `--text` elenca le tre alternative ("Alternative: a, b, c"). Con codice 0 avvia subito il passo 4 con la nuova keyword, in background se l'utente non aveva già scelto l'anteprima, mantenendo il progetto. Con 10 torna a questo menu.
+- **CHANGE PROJECT IDEA:** apri il popup `multi` con la descrizione attuale. Con codice 0 trova una nuova keyword e mostra il nuovo riepilogo e il menu: la keyword l'hai scelta tu, quindi l'utente deve vederla prima di cercare. Con 10 torna a questo menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Search cancelled." e termina. Non avviare nulla.
 - **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
@@ -277,7 +296,7 @@ Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`
 3. `DONE`: Finish here; the report stays saved
 
 - **KEEP SAME KEYWORD:** rilancia subito il passo 4 con la stessa keyword e la stessa modalità (con o senza anteprima), senza riepilogo né altro menu. Lo script legge i report salvati, esclude i prodotti già mostrati e scorre più risultati; al passo 5 usa `already_shown` per lo stesso prodotto con un altro titolo.
-- **CHANGE KEYWORD:** chiedi solo la nuova keyword e avvia subito il passo 4 con quella, nella stessa modalità. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
+- **CHANGE KEYWORD:** apri il popup `single` con l'ultima keyword (vedi "Modifiche con popup"). Con codice 0 avvia subito il passo 4 con la nuova keyword, nella stessa modalità. Con 10 torna a questo menu. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
 - **DONE**, o menu chiuso: ricorda i percorsi dei report e termina.
 
 Dopo ogni nuova ricerca presenta il report (passo 7) e riparti dal punto a, finché l'utente sceglie un prodotto o termina. Se la stessa keyword non dà più prodotti nuovi, dillo e consiglia di cambiarla. Non cancellare mai i report: servono a non riproporre gli stessi prodotti.
