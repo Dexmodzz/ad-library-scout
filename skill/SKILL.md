@@ -31,7 +31,7 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
-`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, senza mostrare prodotti né aprire vecchi report. Se è seguito da `<run_id> <rank>`, riprende un prodotto già scelto. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
+`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, senza mostrare prodotti né aprire vecchi report. Se è seguito da `<report> <rank>`, riprende un prodotto già scelto. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
 
 ## Modifiche con popup
 
@@ -213,7 +213,7 @@ Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
 
 ### 5. Lettura e classificazione (obbligatorio)
 
-Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quelli che sembrano da scartare. Nella cartella `candidates/<id>/` leggi con lo strumento Read:
+Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quelli che sembrano da scartare. Nella cartella `candidates/<run_id>/<id>/` leggi con lo strumento Read:
 
 1. `meta.json`: testo completo, titolo, CTA, pagina, landing, giorni attivi;
 2. `ad_card.png`: la scheda dell'inserzione;
@@ -222,7 +222,7 @@ Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quel
 
 Un file può mancare: `files` in `meta.json` vale `null` e `landing_status` spiega il motivo. La landing non viene aperta se l'inserzione è troppo recente o sembra fuori tema.
 
-Poi scrivi `candidates/<id>/classification.json`:
+Poi scrivi `candidates/<run_id>/<id>/classification.json`:
 
 ```json
 {
@@ -263,11 +263,15 @@ Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: 
 
 Leggi il report JSON finale e presenta, in quest'ordine:
 
-1. **Prodotti idonei** (`products`): solo questi, con i dettagli indicati sotto.
-2. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`) e link all'inserzione. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file.
-3. **File:** percorsi completi del report Markdown, che contiene le due tabelle con tutti i link, e del JSON.
+1. **Prodotti idonei** (`products`): una tabella con queste colonne: `#`, `Prodotto`, `Venditore`, `Tipo` (fisico o digitale), `Coerenza`, `Giorni attivi`, `Link Ad Library`, `Link Sito Prodotto`.
+   - `Link Ad Library` = `ad_library_url`: serve solo a vedere l'inserzione.
+   - `Link Sito Prodotto` = `product_site_url`: il sito dell'inserzionista. Se vale `N/D` scrivi `N/D`. Non unire mai i due link e non mettere un indirizzo di Facebook in questa colonna. Se è solo la home, l'inserzione mostrava solo il dominio.
+   - Scrivi gli indirizzi per intero.
+2. **Riga finale**, sempre, subito sotto la tabella e anche con zero prodotti: `File salvati: <files.markdown> e <files.json>`, con i percorsi completi presi dal report.
+3. **Dettagli** di ogni prodotto idoneo, in poche righe: motivo, piattaforme, stato commenti.
+4. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`), `Link Ad Library` e `Link Sito Prodotto`. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file.
 
-Per ogni prodotto idoneo indica: tipo (**fisico** `physical` o **digitale** `digital`), nome, inserzionista, coerenza, motivo, giorni attivi, piattaforme, landing, link Ad Library e stato commenti. Poi indica i percorsi dei file.
+Ogni ricerca crea file nuovi: non sovrascrivere, rinominare o cancellare mai i report precedenti.
 
 - `comments_status: "da_verificare_commenti"`: la Ad Library non mostra i commenti. Dai il link diretto e invita a controllare a mano la soglia `min_comments`. Non inventare mai un numero di commenti.
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
@@ -277,19 +281,22 @@ Per ogni prodotto idoneo indica: tipo (**fisico** `physical` o **digitale** `dig
 
 Solo dopo una ricerca reale (non con `--dry-run`). Non nominare Base44 prima che l'utente abbia scelto un prodotto. Le domande di questo passo seguono la lingua dell'utente: in italiano sono identiche a quelle scritte qui. Le etichette restano in inglese.
 
-**a) Quale prodotto.** Con almeno un prodotto idoneo apri un menu con AskUserQuestion, header `Product`. La domanda contiene la lista numerata completa, una riga per prodotto con ritorni a capo reali; `NONE` è sempre l'ultima riga:
+**a) Quale prodotto.** Con almeno un prodotto idoneo apri un menu con AskUserQuestion, header `Product`, domanda `Quale prodotto ti interessa?`. Voci, senza ripetizioni:
+
+1. i primi 3 prodotti, etichetta `<nome breve>` e descrizione `<digitale o fisico>, <venditore>`;
+2. per ultima, una sola volta, `NONE — Non mi interessa nessuno`.
+
+La voce libera (`Type something else`) e i numeri li aggiunge da solo AskUserQuestion: non crearli. Non scrivere `NONE` nella domanda e non ripetervi i prodotti già presenti come voci. Il menu accetta 4 voci: solo con 4 o 5 prodotti aggiungi alla domanda, con ritorni a capo reali, quelli rimasti fuori:
 
 ```text
 Quale prodotto ti interessa?
 
-1. <nome> (<digitale o fisico>, <venditore>)
-2. ...
-NONE — Non mi interessa nessuno
+Altri prodotti, scrivi il nome o il numero della tabella:
+4. <nome> (<digitale o fisico>, <venditore>)
+5. <nome> (<digitale o fisico>, <venditore>)
 ```
 
-Voci del menu: i primi 3 prodotti (etichetta `<numero>. <nome breve>`), poi `NONE`: I am not interested in any of these. Il menu accetta 4 voci: con 4 o 5 prodotti aggiungi in fondo alla domanda "Per il 4 o il 5 scrivi il numero nell'ultima voce." e accetta il numero scritto a mano.
-
-- **Prodotto scelto:** vai al punto b.
+- **Prodotto scelto**, dal menu oppure scritto nella voce libera con nome o numero della tabella: trova l'elemento corrispondente in `products` del report appena creato e vai al punto b. Se il testo può indicare più prodotti, chiedi quale. Se indica uno degli scartati, di' perché era stato scartato e usa quello solo se l'utente conferma.
 - **NONE:** vai al punto c.
 - **Menu chiuso o "basta":** ricorda il percorso del report e termina.
 
@@ -301,7 +308,7 @@ Con zero prodotti idonei salta il punto a e vai al punto c.
 2. `BACK TO LIST`: Choose another product
 3. `DONE`: Finish here; the report stays saved
 
-Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` (caso A), passando `run_id` e `rank` del prodotto.
+Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` (caso A), passando il report (nome del file JSON senza `.json`), il `rank` e il `product_site_url` del prodotto. Per il sito si usa il `Link Sito Prodotto`, mai il link della Ad Library.
 
 **c) Altri prodotti.** Menu con header `Search again` e domanda `Te ne cerco altri? Vuoi mantenere la stessa keyword oppure la vuoi cambiare?`
 
