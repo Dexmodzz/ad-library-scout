@@ -159,17 +159,24 @@ Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la
 
 ### 4. Esecuzione
 
-Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
+Prima di ogni ricerca, anche quelle avviate dal passo 8, scegli da solo 4-8 equivalenti stretti della keyword, in inglese: nomi con cui si vende lo stesso prodotto o una sua variante diretta. Per `life planner`: `digital planner`, `daily planner`, `notion planner`, `planner template`. Non parole generiche (`digital`, `productivity`) né prodotti solo vicini. Passali con `--related`, separati da virgole.
+
+Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword, equivalenti e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 1. Avvisa l'utente: la ricerca dura di solito 10-20 minuti in tutto e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
 2. Avvia in background (vedi "Avanzamento"):
 
 ```bash
-~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD'
+~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD' --related 'TERMINE 1, TERMINE 2'
 ```
 
-3. Leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
-4. Scrivi `ads.json` nella stessa cartella:
+3. Leggi con Read ogni `shot_*.png` della cartella stampata: sono le pagine dei risultati, con più inserzioni insieme. Per ogni inserzione decidi SUBITO, da titolo, testo e immagine, se è in tema, prima di trascriverla:
+   - **In tema:** vende il prodotto della keyword o un suo equivalente stretto. Conta cosa si vende, non la parola nel testo: per `life planner` un'agenda digitale è in tema, un'assicurazione sulla vita o un consulente finanziario no.
+   - **Fuori tema:** vende chiaramente altro. Non trascriverla, non ritagliarla e non rileggerla: annota solo il Library ID in `off_topic_ids`. Se l'ID non si legge, ignorala.
+   - Una scheda può stare a cavallo di due screenshot, con l'ID in uno e il testo nel successivo: leggili in ordine e unisci le due parti prima di decidere.
+   - **Nel dubbio** è in tema: il giudizio completo arriva al passo 5. Non scartare qui per dimensione del venditore, offerta, tipo fisico o digitale o età dell'inserzione: ci pensano gli altri filtri.
+   - Ritaglia l'immagine nella cartella temporanea e rileggi solo se il testo di un'inserzione in tema o dubbia è troppo piccolo.
+4. Scrivi `ads.json` nella stessa cartella, con le sole inserzioni in tema:
 
 ```json
 {
@@ -180,16 +187,18 @@ Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword
       "platforms": ["facebook", "instagram"], "title": "Titolo", "body": "Testo visibile",
       "cta": "Shop now", "landing": "example.com", "same_creative_ads": 1, "screenshot": "shot_01.png"
     }
-  ]
+  ],
+  "off_topic_ids": ["2345678901", "3456789012"]
 }
 ```
 
+   - `off_topic_ids` è obbligatorio: `[]` se non ce ne sono. Se nessuna inserzione è in tema, `ads` è `[]`: non riempirlo con altro.
    - Una voce per inserzione, senza duplicati. `ad_id` è il Library ID, `start_date` la data "Started running on".
    - `same_creative_ads`: il numero nella riga "N ads use this creative and text"; se la riga non c'è, `1`. In queste schede Meta nasconde sito e pulsante: lascia `landing` vuoto, lo trova il punto 5.
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
    - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
-   - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Avvia in background l'apertura delle pagine delle inserzioni più promettenti (fino a 15, di solito 2-6 minuti). Serve a trovare il sito del prodotto e quante inserzioni attive ha il venditore:
+   - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e lascia vuote le due liste. Vale la regola del codice 3: fermati, non riprovare.
+5. Avvia in background l'apertura delle pagine delle inserzioni in tema più promettenti (fino a 15, di solito 2-6 minuti). Serve a trovare il sito del prodotto e quante inserzioni attive ha il venditore:
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --ad-details 'PERCORSO-raw.json'
@@ -232,7 +241,7 @@ Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
 - `--dry-run` con `--query`: dati fittizi, dillo sempre all'utente. La conferma serve anche in questo caso. Classificazione e report sono già fatti: salta al passo 7.
 - `--check-only` con `--query`, solo se l'utente chiede una diagnosi: mostra browser, display, strumenti e pacchetti mancanti, senza aprire pagine né installare.
 
-**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background: salta i punti 3-7 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
+**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background. Il filtro fuori tema lo applica lo script, prima di fotografare le schede, cercando nel testo la keyword o un termine di `--related` per intero: aggiungi anche il nome semplice del prodotto (`planner`). Poi salta i punti 3-7 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
 
 ### 5. Lettura e classificazione (obbligatorio)
 
@@ -243,7 +252,7 @@ Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quel
 3. `landing_top.png`: la parte alta della landing;
 4. `landing_text.txt`: i primi 2000 caratteri della landing.
 
-Un file può mancare: `files` in `meta.json` vale `null` e `landing_status` spiega il motivo. La landing non viene aperta se l'inserzione è troppo recente o sembra fuori tema.
+Un file può mancare: `files` in `meta.json` vale `null` e `landing_status` spiega il motivo. La landing non viene aperta se l'inserzione è troppo recente.
 
 Poi scrivi `candidates/<run_id>/<id>/classification.json`:
 
@@ -280,7 +289,7 @@ Quando tutti i candidati hanno la classificazione:
 ~/.claude/skills/ad-library-scout/run.sh --finalize 'PERCORSO-raw.json'
 ```
 
-Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65 inserzione più vecchia attiva da 14 giorni o meno, oppure una sola inserzione attiva della pagina. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
+Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65, inserzione più vecchia attiva da 14 giorni o meno, oppure una sola inserzione attiva della pagina. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
 
 ### 7. Consegna
 
@@ -292,7 +301,7 @@ Leggi il report JSON finale e presenta, in quest'ordine:
    - Scrivi gli indirizzi per intero.
 2. **Riga finale**, sempre, subito sotto la tabella e anche con zero prodotti: `File salvati: <files.markdown> e <files.json>`, con i percorsi completi presi dal report.
 3. **Dettagli** di ogni prodotto idoneo, in poche righe: motivo, inserzioni attive del venditore (`active_ads_found`), piattaforme, stato commenti.
-4. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`), `Link Ad Library` e `Link Sito Prodotto`. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file. Prima della tabella scrivi quante pagine sono state escluse perché hanno una sola inserzione (`single_ad_pages_excluded`): non sono mai selezionabili nel tab `Product`. Se la causa è "totale non verificato", di' che la pagina potrebbe averne altre.
+4. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`), `Link Ad Library` e `Link Sito Prodotto`. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file. Prima della tabella scrivi quante pagine sono state escluse perché hanno una sola inserzione (`single_ad_pages_excluded`): non sono mai selezionabili nel tab `Product`. Scrivi anche `Scartate fuori tema: N` (`off_topic_excluded`), senza elencarle. Se la causa è "totale non verificato", di' che la pagina potrebbe averne altre.
 
 | `product_site_issue` | Significato |
 |---|---|
@@ -302,14 +311,14 @@ Leggi il report JSON finale e presenta, in quest'ordine:
 | `link_not_readable` | Il pulsante c'è, ma l'indirizzo non si legge |
 | `auth_wall` | Meta chiede il login |
 | `ad_page_not_loaded` | La pagina dell'inserzione non si è aperta |
-| `ad_page_not_opened` | Pagina non aperta: inserzione troppo recente, fuori tema o oltre i primi 15 |
+| `ad_page_not_opened` | Pagina non aperta: inserzione troppo recente o oltre i primi 15 |
 | `not_recorded` | Vecchia raccolta, motivo non salvato |
 
 Ogni ricerca crea file nuovi: non sovrascrivere, rinominare o cancellare mai i report precedenti.
 
 - `comments_status: "da_verificare_commenti"`: la Ad Library non mostra i commenti. Dai il link diretto e invita a controllare a mano la soglia `min_comments`. Non inventare mai un numero di commenti.
 - `verification_scope`: `inserzionista` = data cercata tra le inserzioni attive della pagina; `solo_ricerca` = data vista solo nei risultati di ricerca. Segnala il secondo caso.
-- Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", suggerisci una keyword diversa.
+- Meno di 5 prodotti: dillo, senza riempire i posti vuoti e senza riproporre prodotti già mostrati. Se molti scarti sono "già mostrato", o quasi tutte le inserzioni erano fuori tema, suggerisci una keyword diversa.
 
 ### 8. Due tab: idea e prodotto
 

@@ -86,6 +86,7 @@ WHEEL_PIXELS = 132  # scorrimento massimo per scatto della rotella (Firefox; Chr
 PRODUCT_TYPES = ("physical", "digital", "other")
 MIN_ACTIVE_ADS = 2  # una pagina con una sola inserzione attiva non è un prodotto collaudato
 LIBRARY_TITLE = "Ad Library"
+RELATED_MATCH = 0.8  # un equivalente stretto vale un po' meno della keyword esatta
 # Perché manca il sito del prodotto. Quelli di DETAIL_ISSUES li scrive Claude in details.json.
 DETAIL_ISSUES = ("no_cta_visible", "link_not_readable", "auth_wall", "ad_page_not_loaded")
 
@@ -397,31 +398,41 @@ def _tokens(text: str) -> set[str]:
     return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
 
 
-def keyword_match(ad: dict, query: str) -> float:
-    """Quota di parole della keyword presenti nell'annuncio (0-1). Stima preliminare."""
-    wanted = _tokens(query)
-    wanted = (wanted - STOPWORDS) or wanted
+def keyword_match(ad: dict, query: str, related: list[str]) -> float:
+    """Quota di parole della keyword presenti nell'annuncio (0-1). Un equivalente conta solo se c'è per intero."""
     found = _tokens(f"{ad['title']} {ad['body']} {ad['page_name']} {ad['landing_url']}")
-    return len(wanted & found) / len(wanted) if wanted else 0.0
+
+    def share(term: str) -> float:
+        wanted = _tokens(term)
+        wanted = (wanted - STOPWORDS) or wanted
+        return len(wanted & found) / len(wanted) if wanted else 0.0
+
+    return max(share(query), RELATED_MATCH if any(share(term) == 1 for term in related) else 0.0)
 
 
-def rank_candidates(ads: list[dict], query: str, today: date) -> list[dict]:
+def on_topic(ad: dict, query: str, related: list[str]) -> bool:
+    """Falso solo per le inserzioni chiaramente fuori tema."""
+    if ad.get("on_topic") or not (ad["title"] or ad["body"]):
+        return True  # già scelta da Claude, oppure senza testo: decide la lettura della scheda
+    match = keyword_match(ad, query, related)
+    return match >= RELATED_MATCH if related else match >= 0.5
+
+
+def rank_candidates(ads: list[dict], query: str, related: list[str], today: date) -> list[dict]:
     """Un candidato per inserzionista, ordinato per keyword, durata e numero di varianti."""
     groups: dict[str, list[dict]] = {}
     for ad in ads:
         groups.setdefault(ad["page_id"] or ad["page_name"].lower(), []).append(ad)
     candidates = []
     for group in groups.values():
-        best = max(group, key=lambda a: (a.get("checked", False), keyword_match(a, query), bool(a["landing_url"]), -a["start_date"].toordinal()))
-        match = keyword_match(best, query)
+        best = max(group, key=lambda a: (a.get("checked", False), keyword_match(a, query, related), bool(a["landing_url"]), -a["start_date"].toordinal()))
+        match = keyword_match(best, query, related)
         days = max(0, (today - min(a["start_date"] for a in group)).days)
         score = match * 10 + math.log1p(days) + math.log1p(len(group)) + (2 if best["landing_url"] else 0)
         candidates.append({
             "sample": best,
             "ads": group,
             "score": round(score, 2),
-            # Senza testo leggibile non si può escludere: decide la lettura della scheda.
-            "likely_relevant": match >= 0.5 or not (best["title"] or best["body"]),
         })
     return sorted(candidates, key=lambda c: c["score"], reverse=True)
 
@@ -559,7 +570,6 @@ def new_record(candidate: dict, cfg: dict, today: date, report: dict) -> dict:
         "landing_url": ad["landing_url"],
         "link_issue": ad.get("link_issue"),
         "landing_status": "non_aperta",
-        "likely_relevant": candidate["likely_relevant"],
         "preliminary_score": candidate["score"],
         "files": {"ad_card": None, "landing_top": None, "landing_text": None},
     }
@@ -572,11 +582,13 @@ def prepare_folder(folder: Path) -> None:
         (folder / name).unlink(missing_ok=True)
 
 
-def select_ads(ads: list[dict], query: str, today: date, history: list[dict]) -> tuple[list[dict], list]:
-    """Candidati in ordine, senza marketplace né inserzioni già mostrate; poi le inserzioni già mostrate."""
+def select_ads(ads: list[dict], query: str, related: list[str], today: date,
+               history: list[dict]) -> tuple[list[dict], list]:
+    """Candidati in tema, in ordine, senza marketplace né inserzioni già mostrate; poi le inserzioni già mostrate."""
     small = [ad for ad in ads if not host_in(ad["landing_url"], GIANT_HOSTS)]
     fresh, seen = split_seen(small, history)
-    return rank_candidates(fresh, query, today), seen
+    ranked = rank_candidates(fresh, query, related, today)
+    return [c for c in ranked if on_topic(c["sample"], query, related)], seen
 
 
 def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, output_dir: Path) -> None:
@@ -587,9 +599,17 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     except BlockedError as exc:
         blocked, ads = exc, exc.ads
     ads = list({ad["ad_id"]: ad for ad in ads}.values())
-    report["ads_scanned"] = len(ads)
+    related, off_topic = report.get("related_terms", []), report.get("off_topic_ids", [])
+    report["ads_scanned"] = len(ads) + len(off_topic)
     history = [] if report["dry_run"] else load_history(output_dir, report["run_id"])
-    ranked, seen = select_ads(ads, query, today, history)
+    ranked, seen = select_ads(ads, query, related, today, history)
+    # Fuori tema: solo il conteggio e gli ID nella raccolta, nessuna scheda e nessuna riga nel report.
+    kept = {ad["ad_id"] for c in ranked for ad in c["ads"]}
+    dropped = {ad["ad_id"] for ad in ads if ad["ad_id"] not in kept and not on_topic(ad, query, related)}
+    report["off_topic_ids"] = [*off_topic, *sorted(dropped)]
+    log(f"Scartate fuori tema: {len(report['off_topic_ids'])}")
+    ads = [ad for ad in ads if ad["ad_id"] not in dropped]
+    seen = [(ad, p) for ad, p in seen if ad["ad_id"] not in dropped]
     report["ads_excluded_marketplaces"] = sum(host_in(ad["landing_url"], GIANT_HOSTS) for ad in ads)
     report["excluded"] = [excluded_row(ad, "marketplace o grande catena", "venduto su un marketplace")
                           for ad in ads if host_in(ad["landing_url"], GIANT_HOSTS)]
@@ -605,7 +625,7 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     candidates = ranked[:cfg["max_candidates"]]
     report["excluded"] += [excluded_row(c["sample"], "non valutato", f"oltre i primi {len(candidates)} candidati")
                            for c in ranked[len(candidates):]]
-    log(f"Trovate {len(ads)} inserzioni di {report['advertisers_found']} inserzionisti. Candidati grezzi: {len(candidates)}.")
+    log(f"In tema {len(ads)} inserzioni su {report['ads_scanned']}, di {report['advertisers_found']} inserzionisti. Candidati grezzi: {len(candidates)}.")
 
     def save(record: dict) -> None:
         write_atomic(output_dir / "candidates" / record["run_id"] / record["id"] / "meta.json", to_json(record))
@@ -629,7 +649,7 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
         page_id = candidate["sample"]["page_id"]
         source.position = (number, len(candidates))
         log(f"  candidato {number}/{len(candidates)}: {record['page_name']}")
-        if record["likely_relevant"] and page_id:
+        if page_id:
             seen = source.advertiser(build_advertiser_url(cfg, page_id))
             record.update(age_fields([*candidate["ads"], *seen], bool(seen), cfg, today))
             same = next((ad for ad in seen if ad["ad_id"] == record["id"] and ad["landing_url"]), None)
@@ -642,7 +662,7 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
         url = record["ad_landing_url"]
         if url and is_public_url(url) and not host_in(url, SOCIAL_HOSTS):
             single = single_ad_cause(record["active_ads_found"], record["active_ads_verified"])
-            if record["likely_relevant"] and record["age_ok"] and not single:
+            if record["age_ok"] and not single:
                 source.landing(url, folder, record)
             else:
                 record["landing_url"] = source.resolve(url)
@@ -747,6 +767,8 @@ def finalize(raw_path: Path) -> int:
     for item in report["products"] + report["discarded"]:
         item.update(site_fields(item))
         item.pop("link_issue", None)
+    report["related_terms"] = raw.get("related_terms", [])
+    report["off_topic_excluded"] = len(raw.get("off_topic_ids", []))
     report["single_ad_pages_excluded"] = sum(d["cause"].startswith("una sola inserzione") for d in discarded)
     folder = raw_path.parent
     name = free_name(lambda n: any((folder / f"{n}{ext}").exists() for ext in (".json", ".md")), raw["run_id"])
@@ -763,6 +785,7 @@ def finalize(raw_path: Path) -> int:
               f"coerenza {p['keyword_relevance']} | {p['days_active']} giorni")
     print(f"Scartati: {len(discarded)} (motivi e link nel report), "
           f"di cui {report['single_ad_pages_excluded']} pagine con una sola inserzione")
+    print(f"Scartate fuori tema: {report['off_topic_excluded']} (non elencate)")
     print(f"JSON: {json_path}\nMarkdown: {md_path}")
     return EXIT_OK
 
@@ -1769,14 +1792,17 @@ class RealBrowserSource:
         return url
 
 
-def read_transcription(path: Path, screens: Path) -> tuple[str | None, list[dict], dict[str, Path]]:
-    """Legge le inserzioni che Claude ha trascritto dagli screenshot."""
+def read_transcription(path: Path, screens: Path, filtered: bool = True) -> tuple[str | None, list[dict], dict[str, Path], list[str]]:
+    """Legge le inserzioni in tema che Claude ha trascritto dagli screenshot e gli ID di quelle fuori tema."""
     data = read_json(path)
     blocked, rows = data.get("blocked"), data.get("ads")
     if blocked is not None and (not isinstance(blocked, str) or not blocked.strip()):
         raise ConfigError(f"{path}: 'blocked' deve essere null o il motivo del blocco")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ConfigError(f"{path}: 'ads' deve essere una lista di oggetti")
+    off_topic = data.get("off_topic_ids", None if filtered and not blocked else [])
+    if not isinstance(off_topic, list) or not all(re.fullmatch(r"\d+", str(i)) for i in off_topic):
+        raise ConfigError(f"{path}: 'off_topic_ids' deve essere la lista dei Library ID fuori tema (vuota se non ce ne sono)")
     ads, cards, problems = [], {}, []
     for number, row in enumerate(rows, 1):
         ad = normalize_ad({
@@ -1796,11 +1822,14 @@ def read_transcription(path: Path, screens: Path) -> tuple[str | None, list[dict
         else:
             if ad["link_issue"] == "no_cta_in_dom":
                 ad["link_issue"] = "ad_page_not_opened"  # finché non si apre la pagina dell'inserzione
+            ad["on_topic"] = True
             ads.append(ad)
             cards[ad["ad_id"]] = screens / name
+    off_topic = sorted({str(i) for i in off_topic})
+    problems += [f"{i}: è sia in 'ads' sia in 'off_topic_ids'" for i in off_topic if i in cards]
     if problems:
         raise ConfigError(f"{path}:\n  - " + "\n  - ".join(problems))
-    return blocked, ads, cards
+    return blocked, ads, cards, off_topic
 
 
 def merge_details(path: Path, wanted: list[str], ads: list[dict]) -> str | None:
@@ -1879,6 +1908,9 @@ def render_markdown(report: dict) -> str:
         f"- Inserzioni lette: {report['ads_scanned']}; candidati classificati: {report['candidates_classified']}; "
         f"validi: {report['candidates_valid']}",
         f"- Scartati: {dropped}",
+        f"- Scartate fuori tema: {report['off_topic_excluded']}"
+        + (f" (termini inerenti: {md(', '.join([report['query'], *report['related_terms']]))})"
+           if report["related_terms"] else ""),
         f"- Pagine con una sola inserzione, escluse: {report['single_ad_pages_excluded']}",
         f"- [Apri la ricerca]({report['search_url']})",
         "",
@@ -1948,7 +1980,7 @@ def render_markdown(report: dict) -> str:
 
 # ----------------------------------------------------------------------------- main
 
-def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
+def new_report(cfg: dict, query: str, today: date, dry_run: bool, related: list[str] = ()) -> dict:
     slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")[:50] or "ricerca"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     output_dir = Path(cfg["output_dir"]).expanduser().resolve()
@@ -1958,6 +1990,7 @@ def new_report(cfg: dict, query: str, today: date, dry_run: bool) -> dict:
         "kind": "raccolta_grezza",
         "run_id": run_id,
         "query": query,
+        "related_terms": list(related),
         "dry_run": dry_run,
         "status": "in_corso",
         "stop_reason": None,
@@ -2005,9 +2038,9 @@ def check_only(cfg: dict, query: str, headless: bool, visual: bool) -> int:
     return EXIT_OK if status is not None and status < 400 else EXIT_ERROR
 
 
-def open_search(cfg: dict, query: str, visual: bool) -> int:
+def open_search(cfg: dict, query: str, related: list[str], visual: bool) -> int:
     """real_browser, fase 1: apre la ricerca, la scorre e la fotografa."""
-    report = new_report(cfg, query, date.today(), False)
+    report = new_report(cfg, query, date.today(), False, related)
     report.update(browser_mode="real_browser", visual=visual, screenshots=[])
     output_dir = Path(cfg["output_dir"]).expanduser().resolve()
     screens = output_dir / "screens" / report["run_id"]
@@ -2041,7 +2074,7 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
     code, _ = collect(report, output_dir, job)
     print(f"Screenshot: {len(report['screenshots'])} in {screens}")
     if code == EXIT_OK:
-        print(f"Prossimo passo: trascrivi le inserzioni in {screens / 'ads.json'}, poi esegui --ad-details.")
+        print(f"Prossimo passo: trascrivi solo le inserzioni in tema in {screens / 'ads.json'}, poi esegui --ad-details.")
     return code
 
 
@@ -2050,7 +2083,10 @@ def load_transcribed(raw_path: Path) -> tuple[dict, Path, str | None, list[dict]
     if report.get("kind") != "raccolta_grezza" or report.get("browser_mode") != "real_browser":
         raise ConfigError(f"{raw_path} non è una raccolta fatta con browser_mode 'real_browser'")
     screens = raw_path.parent / "screens" / report["run_id"]
-    return report, screens, *read_transcription(screens / "ads.json", screens)
+    # Le raccolte iniziate prima del filtro di pertinenza non hanno 'related_terms' né 'off_topic_ids'.
+    blocked, ads, cards, report["off_topic_ids"] = read_transcription(screens / "ads.json", screens,
+                                                                      "related_terms" in report)
+    return report, screens, blocked, ads, cards
 
 
 def ad_details(cfg: dict, raw_path: Path, visual: bool) -> int:
@@ -2059,13 +2095,15 @@ def ad_details(cfg: dict, raw_path: Path, visual: bool) -> int:
     if blocked:
         raise ConfigError("Meta ha bloccato la ricerca: non aprire altre pagine")
     today = date.today()
-    ranked, _ = select_ads(ads, report["query"], today, load_history(raw_path.parent, report["run_id"]))
+    log(f"In tema: {len(ads)} inserzioni. Scartate fuori tema: {len(report['off_topic_ids'])}")
+    ranked, _ = select_ads(ads, report["query"], report.get("related_terms", []), today,
+                           load_history(raw_path.parent, report["run_id"]))
     wanted = []
     for candidate in ranked[:cfg["max_candidates"]]:
         ad = candidate["sample"]
         site = product_site_url(ad["landing_url"])
         complete = site != "N/D" and len(urlsplit(site).path) > 1 and count_ads(candidate["ads"], False)[0] >= MIN_ACTIVE_ADS
-        if candidate["likely_relevant"] and age_fields(candidate["ads"], False, cfg, today)["age_ok"] and not complete:
+        if age_fields(candidate["ads"], False, cfg, today)["age_ok"] and not complete:
             wanted.append(ad["ad_id"])
     report.update(status="in_corso", stop_reason=None, details=[], candidates=[])
 
@@ -2162,9 +2200,9 @@ def run_job(report: dict, job, progress: Progress) -> int:
     return code
 
 
-def execute(cfg: dict, query: str, dry_run: bool, headless: bool, visual: bool) -> int:
+def execute(cfg: dict, query: str, related: list[str], dry_run: bool, headless: bool, visual: bool) -> int:
     today = date.today()
-    report = new_report(cfg, query, today, dry_run)
+    report = new_report(cfg, query, today, dry_run, related)
     output_dir = Path(cfg["output_dir"]).expanduser().resolve()
     demo = DryRunSource(query, today) if dry_run else None
     log(f"URL: {report['search_url']}")
@@ -2190,6 +2228,8 @@ def execute(cfg: dict, query: str, dry_run: bool, headless: bool, visual: bool) 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Trova prodotti fisici e digitali attivi nella Meta Ad Library.")
     parser.add_argument("--query", help="keyword o nicchia da cercare")
+    parser.add_argument("--related", metavar="TERMINI",
+                        help="con --query: equivalenti stretti della keyword, separati da virgole")
     parser.add_argument("--finalize", metavar="RACCOLTA",
                         help="crea il report finale da un file -raw.json già classificato")
     parser.add_argument("--ad-details", metavar="RACCOLTA",
@@ -2211,7 +2251,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_only and (args.dry_run or any(value is not None for value in other)):
         parser.error("--check-only si usa solo con --query")
 
+    if args.related is not None and not (args.query or "").strip():
+        parser.error("--related si usa solo con --query")
+
     visual = args.visual == "true"
+    related = [term.strip() for term in (args.related or "").split(",") if term.strip()]
     try:
         if args.set_name is not None:
             print(f"Nome salvato in {set_user_name(args.config, args.set_name)}")
@@ -2229,8 +2273,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.check_only:
             return check_only(cfg, args.query.strip(), headless, visual)
         if cfg["browser_mode"] == "real_browser" and not args.dry_run:
-            return open_search(cfg, args.query.strip(), visual)
-        return execute(cfg, args.query.strip(), args.dry_run, headless, visual)
+            return open_search(cfg, args.query.strip(), related, visual)
+        return execute(cfg, args.query.strip(), related, args.dry_run, headless, visual)
     except ConfigError as exc:
         log(f"Errore: {exc}")
         return EXIT_CONFIG

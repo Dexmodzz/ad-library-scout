@@ -6,7 +6,7 @@ A [Claude Code](https://claude.com/claude-code) skill that searches the [Meta Ad
 
 ## How it works
 
-1. **Collection:** the script saves up to 15 candidates, one per advertiser, with text and screenshots of the ad and landing page.
+1. **Collection:** the search results are filtered first: ads clearly unrelated to the keyword or its close equivalents ("life planner" → "digital planner", "daily planner") are dropped before being transcribed, opened or photographed one by one. The report only shows how many. Then the script saves up to 15 candidates, one per advertiser, with text and screenshots of the ad and landing page.
 2. **Reading:** Claude reads every candidate and rates its relevance to the keyword, store size, product type and offer.
 3. **Selection:** the script applies the thresholds and creates a report with the top 5.
 
@@ -104,6 +104,7 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 | Option | Effect |
 |---|---|
 | `--query` | Keyword or niche |
+| `--related` | With `--query`: close equivalents of the keyword, separated by commas (`"digital planner, daily planner"`). Ads that match neither are dropped as off topic |
 | `--finalize` | Creates the report from a `-raw.json` collection that has already been classified |
 | `--ad-details` | `real_browser` only: opens the pages of the most promising ads to find the product site and how many active ads the seller has |
 | `--import-ads` | `real_browser` only: creates the candidates from `ads.json` and `details.json` |
@@ -156,7 +157,7 @@ Edit `~/.config/ad-library-scout/config.json`.
 A normal browser with a separate, empty profile runs on a virtual display: you can keep using your computer, and your accounts are not involved.
 
 1. The script scrolls through the results and takes screenshots.
-2. Claude transcribes the readable ads into `screens/<run>/ads.json`.
+2. Claude transcribes only the ads related to the keyword into `screens/<run>/ads.json`; for the others it notes just the Library ID (`off_topic_ids`).
 3. `--ad-details` opens up to 15 ad pages, one at a time. Hovering over the ad button, without clicking, makes the browser show the destination address. Claude reads the screenshots and writes `details.json`.
 4. `--import-ads` drops the pages with a single active ad, creates the candidates and takes screenshots of the landing pages.
 
