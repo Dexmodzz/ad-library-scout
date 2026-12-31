@@ -47,8 +47,9 @@ BROWSER_MODES = ("playwright", "real_browser")
 SEARCH_SHOTS, SEARCH_SHOTS_SMALL = 10, 18  # schermo alto, schermo basso
 HIDDEN_SCREEN, VISUAL_SCREEN, CAGE_SCREEN = (1600, 1800), (1280, 800), (1280, 720)
 PROFILES_DIR = Path("~/.local/share/ad-library-scout").expanduser()
-TOTAL_STEPS = 6  # ambiente, display, apertura, scroll, landing, selezione
-HEARTBEAT_SEC = 12
+# 1 ambiente, 2 display, 3 apertura, 4 scroll, 5 lettura (Claude), 6 landing, 7 punteggi (Claude), 8 report
+TOTAL_STEPS = 8
+HEARTBEAT_SEC = 5
 
 # nome, famiglia, comandi: in ordine di preferenza.
 BROWSERS = (
@@ -462,7 +463,8 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
     for number, (candidate, record) in enumerate(zip(candidates, report["candidates"]), 1):
         folder = output_dir / "candidates" / record["id"]
         page_id = candidate["sample"]["page_id"]
-        log(f"[{number}/{len(candidates)}] {record['page_name']}")
+        source.position = (number, len(candidates))
+        log(f"  candidato {number}/{len(candidates)}: {record['page_name']}")
         if record["likely_relevant"] and page_id:
             seen = source.advertiser(build_advertiser_url(cfg, page_id))
             record.update(age_fields([*candidate["ads"], *seen], bool(seen), cfg, today))
@@ -563,7 +565,7 @@ def finalize(raw_path: Path) -> int:
     write_atomic(json_path, to_json(report))
     write_atomic(md_path, render_markdown(report))
 
-    progress.update(f"Report pronto: {len(best)} prodotti", status=report["status"])
+    progress.update(f"Report pronto: {len(best)} prodotti", done=1, status=report["status"])
     print(f"Stato: {report['status']}" + (" (DRY-RUN, dati fittizi)" if report["dry_run"] else ""))
     print(f"Prodotti: {len(best)}/{filters['target_ads']} (validi: {len(kept)}, classificati: {len(verdicts)})")
     for p in report["products"]:
@@ -1018,11 +1020,11 @@ class Progress:
 
     def __init__(self, path: Path):
         self.path = path
-        self.state = {"phase": "avvio", "step": 0, "total_steps": TOTAL_STEPS, "detail": "", "screenshots_count": 0,
+        self.state = {"phase": "avvio", "step": 0, "total_steps": TOTAL_STEPS, "detail": "", "percent": 0, "screenshots_count": 0,
                       "updated_at": "", "status": "in_corso"}
         self.lock = threading.Lock()
         self.stop = threading.Event()
-        self.last = time.monotonic()
+        self.last = self.since = time.monotonic()
 
     def __enter__(self):
         threading.Thread(target=self._beat, daemon=True).start()
@@ -1034,7 +1036,9 @@ class Progress:
     def _emit(self, line: str) -> None:
         now = datetime.now().astimezone()
         self.state["updated_at"] = now.isoformat(timespec="seconds")
-        print(f"[{now:%H:%M:%S}] {line}", flush=True)
+        percent = self.state["percent"]
+        bar = "█" * (percent // 5) + "░" * (20 - percent // 5)
+        print(f"{bar} {percent:3d}% [{self.state['step']}/{TOTAL_STEPS}] {line}  ({now:%H:%M:%S})", flush=True)
         try:
             write_atomic(self.path, to_json(self.state))
         except OSError as exc:
@@ -1046,15 +1050,20 @@ class Progress:
                 idle = time.monotonic() - self.last
                 if idle >= HEARTBEAT_SEC and not self.stop.is_set():
                     self.last = time.monotonic()
-                    self._emit(f"... ancora in corso: {self.state['detail']}")
+                    self._emit(f"{self.state['detail']} ... in corso da {time.monotonic() - self.since:.0f}s")
 
-    def update(self, detail: str, step: int | None = None, phase: str | None = None, **state) -> None:
+    def update(self, detail: str, step: int | None = None, phase: str | None = None, done: float | None = None,
+               **state) -> None:
+        """`done` è la quota completata del passo corrente, da 0 a 1."""
         with self.lock:
-            self.last = time.monotonic()
+            self.last = self.since = time.monotonic()
             self.state.update(detail=detail, **state)
             if step is not None:
                 self.state.update(step=step, phase=phase)
-            self._emit(detail if step is None else f"[{step}/{TOTAL_STEPS}] {detail}")
+                done = done or 0
+            if done is not None:
+                self.state["percent"] = int(100 * (self.state["step"] - 1 + done) / TOTAL_STEPS)
+            self._emit(detail)
 
 
 def progress_path(output_dir: Path, run_id: str) -> Path:
@@ -1294,12 +1303,13 @@ class RealBrowserSource:
         self.size = VISUAL_SCREEN if visual else HIDDEN_SCREEN
         self.ads: list[dict] = []
         self.cards: dict[str, Path] = {}
-        self.opened = 0
+        self.position = (0, 0)  # candidato corrente e totale, aggiornati da run_pipeline
 
     def __enter__(self):
         # Se il comando viene fermato, __exit__ deve comunque chiudere browser e display.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
-        self.progress.update("Controllo browser, display e strumenti", 1, "ambiente")
+        self.numbered = self.progress.state["step"] < 2  # nella fase delle landing i passi 1 e 2 sono già fatti
+        self.progress.update("Controllo browser, display e strumenti", *((1, "ambiente") if self.numbered else ()))
         self.plan = ensure_environment(self.cfg, self.visual, self.progress)
         try:
             self._start_display()
@@ -1377,7 +1387,8 @@ class RealBrowserSource:
             "GDK_BACKEND": self.plan["session"], "MOZ_ENABLE_WAYLAND": str(int(wayland)),
             "DBUS_SESSION_BUS_ADDRESS": "disabled:", "NO_AT_BRIDGE": "1",
         })
-        self.progress.update(f"Display {name} pronto ({self.plan['display']})", 2, "display")
+        self.progress.update(f"Display {name} pronto ({self.plan['display']})",
+                             *((2, "display") if self.numbered else ()))
 
     def _pause(self) -> None:
         time.sleep(random.uniform(self.cfg["delay_min_sec"], self.cfg["delay_max_sec"]))
@@ -1408,9 +1419,12 @@ class RealBrowserSource:
 
     def open(self, url: str) -> None:
         # Un browser per pagina: mai una seconda istanza che possa finire nel browser dell'utente.
+        first = self.browser is None
         if self.browser:
             stop_group(self.browser)
         self.browser = self._spawn(self._browser_command(url), self.env)
+        if first:
+            self._pause()  # il primo avvio, con un profilo nuovo, è più lento
         self._pause()
         self._pause()
         self._check_alive()
@@ -1450,8 +1464,8 @@ class RealBrowserSource:
         return True
 
     def landing(self, url: str, folder: Path, record: dict) -> None:
-        self.opened += 1
-        self.progress.update(f"Landing {self.opened}: {urlsplit(url).hostname} ({' '.join(record['page_name'].split())})")
+        number, total = self.position
+        self.progress.update(f"Apro la landing {number}/{total}: {urlsplit(url).hostname}", done=(number - 1) / total)
         self.open(url)
         path = folder / "landing_top.png"
         if self.shot(path):
@@ -1641,7 +1655,7 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
 
     def job(progress: Progress) -> None:
         with RealBrowserSource(cfg, visual, progress) as source:
-            progress.update(f"Apro la ricerca con {source.plan['browser'][0]}", 3, "apertura")
+            progress.update(f"Apro la libreria con {source.plan['browser'][0]}", 3, "apertura")
             source.open(report["search_url"])
             total = source.shots_wanted
             progress.update("Scorro i risultati: puoi continuare a usare il PC", 4, "scroll")
@@ -1652,7 +1666,8 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
                     outcome = f"salvato {name}"
                 else:
                     outcome = "screenshot non riuscito"
-                progress.update(f"Scroll {number}/{total} - {outcome}", screenshots_count=len(report["screenshots"]))
+                progress.update(f"Scroll {number}/{total} - {outcome}", done=number / total,
+                                screenshots_count=len(report["screenshots"]))
                 if number < total:
                     source.scroll()
                     source._pause()
@@ -1682,9 +1697,9 @@ def import_ads(cfg: dict, raw_path: Path, visual: bool) -> int:
             error = BlockedError(blocked)
             error.url = report["search_url"]
             raise error
+        progress.update(f"Creo i candidati da {len(ads)} inserzioni", 6, "landing")
         with RealBrowserSource(cfg, visual, progress) as source:
             source.ads, source.cards = ads, cards
-            progress.update(f"Creo i candidati da {len(ads)} inserzioni e apro le landing", 5, "landing")
             run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
 
     return collect(report, output_dir, job)[0]
@@ -1695,8 +1710,9 @@ def collect(report: dict, output_dir: Path, job) -> tuple[int, Path]:
     with Progress(progress_path(output_dir, report["run_id"])) as progress:
         progress.state["screenshots_count"] = len(report.get("screenshots", []))
         code = run_job(report, job, progress)
-        progress.update(f"Fine: {report['status']}" + (f" ({report['stop_reason']})" if report["stop_reason"] else ""),
-                        status=report["status"])
+        progress.update(f"Fase conclusa: {report['status']}"
+                        + (f" ({report['stop_reason']})" if report["stop_reason"] else ""),
+                        done=1 if code == EXIT_OK else None, status=report["status"])
 
     raw_path = output_dir / f"{report['run_id']}-raw.json"
     write_atomic(raw_path, to_json(report))
@@ -1742,10 +1758,10 @@ def execute(cfg: dict, query: str, dry_run: bool, headless: bool, visual: bool) 
 
     def job(progress: Progress) -> None:
         if demo:
-            progress.update("Raccolta simulata (dry-run)", 5, "landing")
+            progress.update("Raccolta simulata (dry-run)", 6, "landing")
             run_pipeline(demo, cfg, query, today, report, output_dir)
         else:
-            progress.update("Raccolta automatica con Playwright", 5, "landing")
+            progress.update("Raccolta automatica con Playwright", 6, "landing")
             with BrowserSource(cfg, headless) as source:
                 run_pipeline(source, cfg, query, today, report, output_dir)
 
