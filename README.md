@@ -44,7 +44,7 @@ Apri Claude Code in qualsiasi cartella e scrivi:
 
 - **Primo avvio:** ti chiede solo come vuoi essere chiamato.
 - **Avvii successivi:** ti saluta e chiede cosa cercare.
-- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEDI`, `CHANGE KEYWORD`, `CANCEL`.
+- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEED IN BACKGROUND` (browser invisibile), `PROCEED WITH LIVE PREVIEW` (con anteprima dal vivo), `CHANGE KEYWORD`, `CANCEL`.
 - **Durante la ricerca:** barra, percentuale e `[passo/8]` nel terminale, senza altre domande fino al resoconto.
 
 Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.

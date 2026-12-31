@@ -14,8 +14,8 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 ## Regole fisse
 
 - Non chiedere MAI lingua, paese, piattaforme, finestra di 3 mesi, soglia di 14 giorni o numero di prodotti (5): sono già fissi nella config.
-- NON avviare MAI lo script senza conferma esplicita: la voce PROCEDI del menu al passo 3. La sola keyword non è una conferma.
-- Dopo PROCEDI vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o chiudere il turno tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
+- NON avviare MAI lo script senza conferma esplicita: una delle due voci PROCEED del menu al passo 3. La sola keyword non è una conferma.
+- Dopo una voce PROCEED vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o chiudere il turno tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
 - Una sola ricerca alla volta. Non avviare mai due istanze dello script.
 
 - Non chiedere se il prodotto è fisico o digitale: lo stabilisci tu al passo 5.
@@ -23,7 +23,9 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 
 ## Argomenti
 
-`/ad-library-scout --visual true` (o `--virt true`) mostra il display virtuale in una finestra di sola anteprima. Se l'utente lo indica, aggiungi `--visual true` sia a `--query` sia a `--import-ads`; altrimenti non aggiungere nulla (invisibile). Un eventuale testo oltre al flag è la keyword: passa direttamente al passo 3. La conferma serve sempre.
+La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con anteprima, si sceglie nel menu del passo 3. Un eventuale testo dopo il comando è la keyword: passa direttamente al passo 3.
+
+`--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
 ## Messaggi di stato
 
@@ -66,16 +68,20 @@ Mostra questo riepilogo. Se la config è stata modificata a mano, usa i suoi val
 
 Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Ricerca`, testo `Avvio la ricerca per "<keyword>"?` e queste opzioni, in quest'ordine:
 
-1. `PROCEDI`: avvia la ricerca e va avanti fino al resoconto
-2. `CHANGE KEYWORD`: scegli un'altra parola chiave
-3. `CANCEL`: chiudi la skill senza cercare
+1. `PROCEED IN BACKGROUND`: il browser lavora su uno schermo invisibile; nel terminale vedi l'avanzamento
+2. `PROCEED WITH LIVE PREVIEW`: come sopra, ma un riquadro mostra dal vivo cosa fa la skill
+3. `CHANGE KEYWORD`: scegli un'altra parola chiave
+4. `CANCEL`: chiudi la skill senza cercare
 
-- **PROCEDI:** vai al passo 4.
+Scrivi le etichette esattamente così, in inglese e in maiuscolo.
+
+- **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag. "Background" riguarda solo il browser: il comando va comunque avviato in primo piano, per mostrare la barra.
+- **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
 - **CHANGE KEYWORD:** chiedi di nuovo solo la keyword (passo 2, senza saluto), poi mostra il nuovo riepilogo e il menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
-- **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEDI.
+- **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
-Se AskUserQuestion non è disponibile, scrivi le tre opzioni come testo e aspetta la risposta.
+Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la risposta.
 
 ### 4. Esecuzione
 
