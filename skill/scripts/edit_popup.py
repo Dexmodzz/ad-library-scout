@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Popup pre-compilato per modificare keyword, project idea o brief.
 
-Il valore precedente arriva da stdin (o da --file); il nuovo testo esce su stdout.
-Codici di uscita: 0 testo modificato, 10 annullato, 11 nessuna finestra disponibile, 2 argomenti non validi.
+I testi stanno in una cartella temporanea per sessione: --new-session la crea, --save vi scrive un testo da stdin,
+--file lo apre nel popup e lo aggiorna se l'utente lo modifica, --clean la elimina.
+Codici di uscita: 0 fatto (con --file: testo modificato, su stdout), 10 annullato, 11 nessuna finestra disponibile,
+2 argomenti o file non validi.
 """
 from __future__ import annotations
 
@@ -12,9 +14,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 EXIT_CANCELLED = 10
 EXIT_NO_POPUP = 11
+PREFIX = "ad-library-scout."
+NAMES = ("keyword.txt", "project_idea.txt", "brief.txt")
+STALE_SEC = 24 * 3600
 UNCHANGED = ("Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword "
              "o la project idea sia giusta così com'è, oppure modificala e premi Invia.")
 
@@ -77,20 +85,74 @@ def copy_to_clipboard(value: str) -> bool:
     return False
 
 
+def check_session(folder: Path) -> Path:
+    """Accetta solo una cartella creata da --new-session, mai altri percorsi."""
+    folder = folder.absolute()
+    if (folder.parent != Path(tempfile.gettempdir()).absolute() or not folder.name.startswith(PREFIX)
+            or folder.is_symlink() or not folder.is_dir() or folder.stat().st_uid != os.getuid()):
+        raise ValueError(f"{folder} non è una cartella di sessione di ad-library-scout")
+    return folder
+
+
+def check_file(path: Path) -> Path:
+    if path.name not in NAMES:
+        raise ValueError(f"{path.name}: nome non valido, usa {', '.join(NAMES)}")
+    return check_session(path.parent) / path.name
+
+
+def write_text(path: Path, value: str) -> None:
+    draft = path.with_suffix(".tmp")
+    draft.write_text(value, encoding="utf-8")
+    draft.replace(path)
+
+
+def clean(folder: Path) -> None:
+    """Elimina solo i file di questo script, poi la cartella se è rimasta vuota."""
+    for name in NAMES:
+        (folder / name).unlink(missing_ok=True)
+        (folder / name).with_suffix(".tmp").unlink(missing_ok=True)
+    folder.rmdir()
+
+
+def new_session() -> Path:
+    # Sessioni chiuse di colpo: le loro cartelle vengono eliminate dopo un giorno.
+    for old in Path(tempfile.gettempdir()).glob(PREFIX + "*"):
+        try:
+            if time.time() - max(f.stat().st_mtime for f in (old, *old.iterdir())) > STALE_SEC:
+                clean(check_session(old))
+        except (OSError, ValueError):
+            continue
+    return Path(tempfile.mkdtemp(prefix=PREFIX))  # permessi 0700
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--title", required=True, help="titolo della finestra")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--new-session", action="store_true", help="crea la cartella temporanea e ne stampa il percorso")
+    action.add_argument("--save", metavar="FILE", type=Path, help="salva in FILE il testo letto da stdin")
+    action.add_argument("--file", metavar="FILE", type=Path, help="apre il popup con il testo di FILE")
+    action.add_argument("--clean", metavar="CARTELLA", type=Path, help="elimina la cartella temporanea")
+    parser.add_argument("--title", default="ad-library-scout", help="titolo della finestra")
     parser.add_argument("--text", default="Modifica il testo e premi Invia.", help="istruzioni (non con zenity multi)")
     parser.add_argument("--mode", choices=("single", "multi"), default="single")
-    parser.add_argument("--file", help="legge il valore precedente da un file invece che da stdin")
     args = parser.parse_args()
     try:
-        if args.file:
-            with open(args.file, encoding="utf-8") as handle:
-                previous = handle.read()
-        else:
-            previous = "" if sys.stdin.isatty() else sys.stdin.read()
-    except OSError as exc:
+        if args.new_session:
+            print(new_session())
+            return 0
+        if args.clean:
+            if args.clean.exists():
+                clean(check_session(args.clean))
+            return 0
+        if args.save:
+            value = sys.stdin.read().strip()
+            if not value:
+                raise ValueError("testo vuoto, file non modificato")
+            write_text(check_file(args.save), value)
+            return 0
+        path = check_file(args.file)
+        previous = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
         parser.error(str(exc))
     previous = " ".join(previous.split()) if args.mode == "single" else previous.strip()
 
@@ -107,6 +169,7 @@ def main() -> int:
                 continue
             if answer is None:
                 return EXIT_CANCELLED
+            write_text(path, answer)
             print(answer)
             return 0
 

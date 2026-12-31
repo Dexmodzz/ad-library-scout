@@ -35,21 +35,35 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 ## Modifiche con popup
 
-Ricorda sempre in sessione l'ultimo valore inserito di keyword, project idea e brief Base44. Quando l'utente sceglie di modificarne uno, non chiedere il testo in chat: apri subito il popup già compilato con il valore attuale, in primo piano e con `timeout` 600000. Il valore passa da stdin, così virgolette e apostrofi non danno problemi:
+I tre testi modificabili (keyword, project idea, brief Base44) stanno in una cartella temporanea, valida solo per questa sessione. Lo strumento è `~/.claude/skills/ad-library-scout/scripts/edit_popup.py`, qui `edit_popup.py`; usa sempre il percorso completo.
+
+1. **Creazione:** al primo testo da salvare esegui `edit_popup.py --new-session` e ricorda la cartella stampata (`CARTELLA`). Una sola per sessione.
+2. **Salvataggio:** appena un valore nasce o cambia in chat, salvalo subito nel suo file, prima di fare altro:
 
 ```bash
-~/.claude/skills/ad-library-scout/scripts/edit_popup.py --mode single --title 'Change keyword' --text 'ISTRUZIONI' <<'FINE_TESTO'
-VALORE ATTUALE
+~/.claude/skills/ad-library-scout/scripts/edit_popup.py --save 'CARTELLA/project_idea.txt' <<'FINE_TESTO'
+TESTO ESATTO
 FINE_TESTO
 ```
 
-`--mode single` per la keyword, `--mode multi` per project idea e brief. Il controllo sul testo non modificato lo fa lo script.
+   - `keyword.txt`: la keyword scritta dall'utente o trovata da te;
+   - `project_idea.txt`: la frase dell'utente parola per parola, MAI il riassunto della riga `Project`;
+   - `brief.txt`: il testo dell'utente per il sito, parola per parola.
+3. **Modifica:** quando l'utente sceglie di modificarne uno, non chiedere il testo in chat e non riscriverlo nel comando: apri subito il popup sul suo file, in primo piano e con `timeout` 600000:
+
+```bash
+~/.claude/skills/ad-library-scout/scripts/edit_popup.py --file 'CARTELLA/keyword.txt' --mode single --title 'Change keyword' --text 'ISTRUZIONI'
+```
+
+   `--mode single` per la keyword, `--mode multi` per project idea e brief. Lo script controlla che il testo sia cambiato e aggiorna il file da solo.
+4. **Pulizia:** quando il flusso finisce (`DONE`, `CANCEL`, "basta", `done` nel sito, menu chiuso che termina, errore o blocco che chiude la ricerca) esegui `edit_popup.py --clean 'CARTELLA'`. Non pulire tra una ricerca e l'altra né passando a `SITE_BUILDER.md`. Se poi serve di nuovo, crea una nuova cartella.
 
 | Codice | Cosa fare |
 |---|---|
-| 0 | stdout è il nuovo valore: aggiornalo in sessione e prosegui subito |
+| 0 | stdout è il nuovo valore, già salvato nel file: usalo e prosegui subito |
 | 10 | Annullato: tieni il valore precedente e riapri il menu da cui si è partiti, senza altri commenti |
-| 11 | Nessuna finestra disponibile: scrivi in chat il valore attuale (di' se è anche negli appunti) e chiedi quello nuovo, oppure `cancella`. Se il testo è vuoto o uguale al precedente non proseguire: scrivi "Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword o la project idea sia giusta così com'è, oppure modificala e premi Invia." e chiedi di nuovo |
+| 11 | Nessuna finestra disponibile: scrivi in chat il valore attuale (di' se è anche negli appunti) e chiedi quello nuovo, oppure `cancella`. Se il testo è vuoto o uguale al precedente non proseguire: scrivi "Non hai modificato nulla: il testo è uguale al precedente. Premi Cancella se ritieni che la keyword o la project idea sia giusta così com'è, oppure modificala e premi Invia." e chiedi di nuovo. Se è cambiato, salvalo con `--save` |
+| 2 | File o cartella mancanti: crea una nuova sessione, salva il valore preso dalla chat e riapri il popup |
 | altro | Riporta l'errore e procedi come per 11 |
 
 ## Avanzamento
@@ -136,8 +150,8 @@ Scrivi etichette e descrizioni esattamente così, in inglese; le etichette in ma
 
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
 - **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
-- **CHANGE KEYWORD:** apri il popup `single` con la keyword attuale. Se la ricerca parte da una descrizione, in `--text` elenca le tre alternative ("Alternative: a, b, c"). Con codice 0 avvia subito il passo 4 con la nuova keyword, in background se l'utente non aveva già scelto l'anteprima, mantenendo il progetto. Con 10 torna a questo menu.
-- **CHANGE PROJECT IDEA:** apri il popup `multi` con la descrizione attuale. Con codice 0 trova una nuova keyword e mostra il nuovo riepilogo e il menu: la keyword l'hai scelta tu, quindi l'utente deve vederla prima di cercare. Con 10 torna a questo menu.
+- **CHANGE KEYWORD:** apri il popup `single` su `keyword.txt`. Se la ricerca parte da una descrizione, in `--text` elenca le tre alternative ("Alternative: a, b, c"). Con codice 0 avvia subito il passo 4 con la nuova keyword, in background se l'utente non aveva già scelto l'anteprima, mantenendo il progetto. Con 10 torna a questo menu.
+- **CHANGE PROJECT IDEA:** apri il popup `multi` su `project_idea.txt`. Con codice 0 trova una nuova keyword, salvala in `keyword.txt` e mostra il nuovo riepilogo e il menu: la keyword l'hai scelta tu, quindi l'utente deve vederla prima di cercare. Con 10 torna a questo menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Search cancelled." e termina. Non avviare nulla.
 - **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEED IN BACKGROUND.
 
@@ -296,7 +310,7 @@ Solo con `YES` leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`
 3. `DONE`: Finish here; the report stays saved
 
 - **KEEP SAME KEYWORD:** rilancia subito il passo 4 con la stessa keyword e la stessa modalità (con o senza anteprima), senza riepilogo né altro menu. Lo script legge i report salvati, esclude i prodotti già mostrati e scorre più risultati; al passo 5 usa `already_shown` per lo stesso prodotto con un altro titolo.
-- **CHANGE KEYWORD:** apri il popup `single` con l'ultima keyword (vedi "Modifiche con popup"). Con codice 0 avvia subito il passo 4 con la nuova keyword, nella stessa modalità. Con 10 torna a questo menu. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
+- **CHANGE KEYWORD:** apri il popup `single` su `keyword.txt` (vedi "Modifiche con popup"). Con codice 0 avvia subito il passo 4 con la nuova keyword, nella stessa modalità. Con 10 torna a questo menu. Se la ricerca era partita da una descrizione, continua a valutare i prodotti rispetto al progetto, a meno che la nuova keyword non riguardi altro.
 - **DONE**, o menu chiuso: ricorda i percorsi dei report e termina.
 
 Dopo ogni nuova ricerca presenta il report (passo 7) e riparti dal punto a, finché l'utente sceglie un prodotto o termina. Se la stessa keyword non dà più prodotti nuovi, dillo e consiglia di cambiarla. Non cancellare mai i report: servono a non riproporre gli stessi prodotti.
