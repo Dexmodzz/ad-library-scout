@@ -19,6 +19,14 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 - Non chiedere se il prodotto è fisico o digitale: lo stabilisci tu al passo 5.
 - Il passo 5 è OBBLIGATORIO: non presentare mai prodotti presi dalla raccolta grezza senza averli letti e classificati.
 
+## Argomenti
+
+`/ad-library-scout --visual true` (o `--virt true`) mostra il display virtuale in una finestra di sola anteprima. Se l'utente lo indica, aggiungi `--visual true` sia a `--query` sia a `--import-ads`; altrimenti non aggiungere nulla (invisibile). Un eventuale testo oltre al flag è la keyword: passa direttamente al passo 3. La conferma serve sempre.
+
+## Messaggi di stato
+
+Scrivi all'utente una riga breve all'inizio di ogni fase, senza aspettare che la chieda: caricamento della skill, avvio della raccolta, lettura degli screenshot, apertura delle landing, filtro oltre 14 giorni e punteggi, report. Se chiede a che punto sei, leggi `progress.json` (percorso stampato dallo script, in `screens/<run>/`) e riporta `step`, `detail` e `updated_at`.
+
 ## Flusso
 
 ### 1. Nome (solo al primo avvio)
@@ -55,34 +63,16 @@ Se l'utente cambia keyword, mostra di nuovo il riepilogo e aspetta una nuova con
 
 ### 4. Esecuzione
 
-Dopo la conferma, avvia in background: le pause sono volute e la raccolta legge fino a 15 candidati e richiede di solito 25-35 minuti. Dillo all'utente e aspetta la fine del comando.
+Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
+
+1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
+2. Avvia in background e aspetta la fine:
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD'
 ```
 
-Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
-
-Per un test senza browser aggiungi `--dry-run`: i dati sono fittizi, dillo sempre all'utente. La conferma serve anche in questo caso.
-
-Per una diagnosi, solo se l'utente la chiede, usa `--check-only` con `--query`: fa una sola richiesta reale a Meta e stampa URL, status HTTP e cartella di output. Non ripeterla per insistere dopo un blocco.
-
-Al termine lo script stampa il percorso della raccolta grezza (`...-raw.json`) e della cartella `candidates/`. Con `--dry-run` classificazione e report sono già fatti con giudizi fittizi: salta al passo 7.
-
-| Codice di uscita | Significato | Cosa fare |
-|---|---|---|
-| 0 | Completato | Vai al passo 5 |
-| 2 | Config, dipendenze o classificazione non valide | Riporta o correggi l'errore indicato |
-| 3 | Captcha, blocco o rate limit | NON riavviare e non aggirare il blocco: consiglia di aspettare alcune ore. Se ci sono candidati, classificali comunque e precisa che i risultati sono parziali |
-| 1 / 130 | Errore / interruzione | Riporta l'errore. Se ci sono candidati, come per il codice 3 |
-
-#### Con `browser_mode: "real_browser"`
-
-Leggi `browser_mode` nella config. Se vale `real_browser`, il passo 4 cambia così (non con `--dry-run`):
-
-1. Dopo la conferma avvisa l'utente: lo script scorre da solo per 1-2 minuti. Con `isolated_display: true` (predefinito) tutto avviene su uno schermo virtuale: l'utente può continuare a usare il PC. Con `false` si apre il suo Brave e non deve usare mouse e tastiera. Chiedi di scorrere a mano solo se lo script segnala che lo scorrimento automatico non è riuscito. Poi avvia `--query` in background come sopra.
-2. Se lo script stampa `SCREENSHOT MANUALI`, chiedi all'utente di salvarli nella cartella indicata e aspetta.
-3. Leggi con Read ogni `search_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
+3. Di' che stai leggendo gli screenshot, poi leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
 4. Scrivi `ads.json` nella stessa cartella:
 
 ```json
@@ -92,7 +82,7 @@ Leggi `browser_mode` nella config. Se vale `real_browser`, il passo 4 cambia cos
     {
       "ad_id": "1234567890", "page_name": "Nome pagina", "start_date": "2026-11-20",
       "platforms": ["facebook", "instagram"], "title": "Titolo", "body": "Testo visibile",
-      "cta": "Shop now", "landing": "example.com", "screenshot": "search_01.png"
+      "cta": "Shop now", "landing": "example.com", "screenshot": "shot_01.png"
     }
   ]
 }
@@ -100,11 +90,30 @@ Leggi `browser_mode` nella config. Se vale `real_browser`, il passo 4 cambia cos
 
    - Una voce per inserzione, senza duplicati. `ad_id` è il Library ID, `start_date` la data "Started running on".
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
-   - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto di Brave), non è un blocco di Meta: fermati e riporta il problema.
-   - Ignora schede, notifiche o altri contenuti privati visibili.
+   - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Esegui in background `run.sh --import-ads 'PERCORSO-raw.json'`: apre in Brave una landing alla volta (fino a 15). Solo con `isolated_display: false`, avvisa l'utente di non cambiare scheda.
-6. Vai al passo 5. `landing_text.txt` non esiste; se `landing_status` è `screenshot_manuale`, chiedi all'utente di salvare `landing_top.png` oppure giudica solo la scheda. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
+5. Esegui in background, avvisando che apri fino a 15 landing (di solito 3-7 minuti):
+
+```bash
+~/.claude/skills/ad-library-scout/run.sh --import-ads 'PERCORSO-raw.json'
+```
+
+6. Vai al passo 5. `landing_text.txt` non esiste. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
+
+| Codice di uscita | Significato | Cosa fare |
+|---|---|---|
+| 0 | Completato | Vai al passo successivo |
+| 2 | Config, dipendenze o classificazione non valide | Riporta o correggi l'errore. `auth_cancelled`: l'utente ha annullato l'installazione, non rilanciare senza il suo consenso. `pkexec_unavailable`, `install_failed`, `virtual_display_unsupported_on_wayland`: indica i pacchetti da installare a mano |
+| 3 | Captcha, blocco o rate limit | NON riavviare e non aggirare il blocco: consiglia di aspettare alcune ore. Se ci sono candidati, classificali comunque e precisa che i risultati sono parziali |
+| 1 / 130 | Errore / interruzione | Riporta l'errore. Se ci sono candidati, come per il codice 3 |
+
+Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
+
+**Test e diagnosi**
+- `--dry-run` con `--query`: dati fittizi, dillo sempre all'utente. La conferma serve anche in questo caso. Classificazione e report sono già fatti: salta al passo 7.
+- `--check-only` con `--query`, solo se l'utente chiede una diagnosi: mostra browser, display, strumenti e pacchetti mancanti, senza aprire pagine né installare.
+
+**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti: salta i punti 3-6 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
 
 ### 5. Lettura e classificazione (obbligatorio)
 
@@ -141,6 +150,8 @@ Poi scrivi `candidates/<id>/classification.json`:
 Giudica solo ciò che vedi. Se la landing non è leggibile e la scheda non mostra un'offerta chiara, usa `has_real_offer: false` e scrivi "offerta non verificabile". Non visitare tu le pagine per completare i dati e non alzare i punteggi per arrivare a 5.
 
 ### 6. Selezione finale
+
+Di' all'utente che stai applicando il filtro oltre 14 giorni e i punteggi.
 
 Quando tutti i candidati hanno la classificazione:
 
