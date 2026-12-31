@@ -23,7 +23,7 @@ Gli strumenti si chiamano `mcp__base44__<nome>`. Se non sono già caricati, cerc
 
 **Se risponde**, vai al controllo del piano.
 
-**Se lo strumento non esiste o manca l'autenticazione**, servono sempre guida e menu, in quest'ordine. Non aprire MAI il menu senza aver prima scritto la guida completa, nemmeno quando lo riapri dopo un tentativo fallito.
+**Se lo strumento non esiste o manca l'autenticazione**, servono sempre guida e menu, in quest'ordine. Non aprire MAI il menu senza aver prima scritto la guida completa, nemmeno quando lo riapri dopo un tentativo fallito. Unica eccezione: subito dopo `OPEN TERMINAL & COPY`.
 
 **a) Guida**, come testo in chat:
 
@@ -43,21 +43,66 @@ Gli strumenti si chiamano `mcp__base44__<nome>`. Se non sono già caricati, cerc
 >
 > **Step 3 – Solo dopo aver visto la conferma**, scrivi `fatto` oppure usa il menu qui sotto.
 
-**b) Menu**, subito dopo, con AskUserQuestion e header `Base44`. Mentre il menu è aperto la guida può non essere visibile, quindi la domanda ripete comando e passi. Testo della domanda, da riportare intero:
+**b) Menu**, subito dopo, con AskUserQuestion e header `Base44`. Mentre il menu è aperto la guida può non essere visibile, quindi la domanda ripete comando e passi. Testo della domanda, da riportare intero e in colonna: ogni riga qui sotto è una riga anche nella domanda, con ritorni a capo reali (mai tutto di seguito e mai i caratteri `\n` scritti nel testo).
 
-> Base44 non è ancora collegato. 1) In un nuovo terminale esegui: `claude mcp add --transport http base44 https://app.base44.com/mcp --scope user` 2) Premi Esc per chiudere questo menu, digita /mcp, seleziona base44 e poi Authenticate. 3) Quando risulta connesso scrivi "fatto". Hai già finito?
+```text
+Base44 non è ancora collegato.
+
+1. In un nuovo terminale esegui:
+   claude mcp add --transport http base44 https://app.base44.com/mcp --scope user
+
+2. Qui in Claude Code:
+   - premi Esc per chiudere questo menu
+   - digita /mcp
+   - seleziona base44, poi Authenticate
+
+3. Quando risulta connesso scrivi "fatto".
+
+Hai già finito?
+```
+
+Opzioni, in quest'ordine:
 
 1. `MCP CONNECTED`: I ran the command, signed in and base44 shows as connected
-2. `CANCEL`: Stop here; the report stays saved
+2. `OPEN TERMINAL & COPY`: Open a new terminal and copy the command, ready to paste
+3. `CANCEL`: Stop here; the report stays saved
 
-La terza voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non crearne una uguale. Se AskUserQuestion non è disponibile, scrivi le voci come testo e aggiungi `3) TYPE SOMETHING ELSE`.
+La quarta voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non crearne una uguale. Se AskUserQuestion non è disponibile, scrivi le voci come testo e aggiungi `4) TYPE SOMETHING ELSE`.
 
 **c) Risposta:**
 
 - **MCP CONNECTED**, "fatto", "ok" o simili: ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui. Altrimenti di' cosa manca usando la tabella, poi ripeti guida e menu.
+- **OPEN TERMINAL & COPY:** esegui lo snippet qui sotto, riporta in una o due righe cosa è riuscito e riapri subito il menu, senza ripetere la guida. Se la copia non riesce, scrivi il comando in chat; se il terminale non si apre, chiedi di aprirlo a mano. Il comando lo incolla ed esegue l'utente.
 - **CANCEL:** scrivi il percorso del report e termina.
 - **Menu chiuso con Esc:** NON è un annullamento, l'utente sta scrivendo `/mcp`. Chiudi il turno senza altri menu e aspetta.
 - **Testo libero:** è una richiesta di aiuto o un errore incollato. Rispondi al problema con la tabella, poi ripeti guida e menu. Non eseguire tu il comando.
+
+Snippet per `OPEN TERMINAL & COPY`, da eseguire così com'è. Non esegue il comando e non modifica file:
+
+```bash
+cmd='claude mcp add --transport http base44 https://app.base44.com/mcp --scope user'
+copied=no
+if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
+  printf %s "$cmd" | wl-copy >/dev/null 2>&1 && copied=wl-copy
+fi
+if [ "$copied" = no ] && command -v xclip >/dev/null; then
+  printf %s "$cmd" | xclip -selection clipboard >/dev/null 2>&1 && copied=xclip
+fi
+if [ "$copied" = no ] && command -v xsel >/dev/null; then
+  printf %s "$cmd" | xsel -b -i >/dev/null 2>&1 && copied=xsel
+fi
+opened=no
+for term in alacritty kitty ghostty gnome-terminal konsole xterm; do
+  command -v "$term" >/dev/null || continue
+  (cd "$HOME" && exec nohup env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT "$term") >/dev/null 2>&1 &
+  pid=$!
+  sleep 1
+  # Ancora aperto, oppure uscito senza errori perché ha passato la finestra a un altro processo.
+  if kill -0 "$pid" 2>/dev/null || wait "$pid"; then opened=$term; break; fi
+done
+echo "copiato: $copied"
+echo "terminale: $opened"
+```
 
 | Cosa vede l'utente | Cosa fare |
 |---|---|
