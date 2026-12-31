@@ -68,9 +68,10 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 | `--finalize` | Crea il report da una raccolta `-raw.json` già classificata |
 | `--import-ads` | Solo `real_browser`: crea i candidati dalle inserzioni trascritte in `ads.json` |
 | `--dry-run` | Dati fittizi, nessun browser |
-| `--check-only` | Con `--query`: apre la ricerca una sola volta e stampa URL, status HTTP e `output_dir`, senza raccolta |
+| `--visual true` (o `--virt true`) | Mostra il display virtuale in una finestra di anteprima. Predefinito: `false` |
+| `--check-only` | Con `--query`: elenca browser, display, strumenti e pacchetti mancanti, senza aprire nulla. Con `playwright` fa invece una richiesta alla Ad Library e stampa lo status HTTP |
 | `--config` | Usa un'altra config al posto di quella predefinita |
-| `--headless` | Browser senza finestra (automatico su Linux senza display) |
+| `--headless` | Solo `playwright`: browser senza finestra (automatico su Linux senza display) |
 | `--set-name` | Salva il nome utente nella config |
 
 Codici di uscita: `0` completato, `1` errore, `2` config, dipendenze o classificazione, `3` blocco di Meta, `130` interruzione.
@@ -105,30 +106,32 @@ Modifica `~/.config/ad-library-scout/config.json`.
 | `delay_*_sec` | 5–14 | Pausa tra le azioni |
 | `pause_between_ads_*_sec` | 18–35 | Pausa tra gli inserzionisti |
 | `output_dir` | `~/.local/share/ad-library-scout/output` | Cartella dei report |
-| `browser_mode` | `playwright` | `playwright` (automatico) o `real_browser` (Brave, vedi sotto) |
-| `isolated_display` | `true` | Solo `real_browser`: Brave separato su uno schermo virtuale. `false` = il tuo Brave e il tuo schermo |
-| `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
+| `browser_mode` | `real_browser` | `real_browser` (vedi sotto) o `playwright` (automatico, più soggetto a blocchi; l'unico su macOS) |
+| `preferred_browser` | `firefox` | `firefox`, `brave`, `chromium`, `chrome`, `edge` o un comando. Se manca, si usa il primo presente in quest'ordine |
+| `auto_install_deps` | `true` | Installa i pacchetti mancanti con `pkexec` |
+| `user_data_dir` | `~/.local/share/ad-library-scout/browser-profile` | Solo `playwright`: profilo Chromium dedicato, conserva i cookie tra le ricerche. `""` = profilo temporaneo. Non usare quello del tuo browser personale |
 
 ## Modalità `real_browser`
 
-Con `"browser_mode": "real_browser"` lo script non usa Playwright: apre la ricerca in Brave, senza porte di debug né incognito.
+Un browser normale, con un profilo separato e vuoto, lavora su un display virtuale: puoi continuare a usare il PC e i tuoi account non sono coinvolti.
 
-Con `isolated_display: true` (predefinito) è un Brave separato, su uno schermo virtuale invisibile e con un profilo vuoto in `~/.local/share/ad-library-scout/brave-profile`. Puoi continuare a usare il PC e il tuo account Facebook non è coinvolto. Con Brave Origin, nel profilo separato viene scelta la versione gratuita per Linux. Servono `Xvfb`, `xdotool` e `maim` (o `scrot`); alla fine schermo e browser vengono chiusi.
-
-1. Lo script scorre i risultati e fotografa la finestra 10 volte, in circa 1-2 minuti.
+1. Lo script scorre i risultati e li fotografa.
 2. Claude trascrive le inserzioni leggibili in `screens/<run>/ads.json`.
-3. `--import-ads` crea i candidati e apre in Brave le landing da fotografare.
+3. `--import-ads` crea i candidati e fotografa le landing.
 
-Con `isolated_display: false` usa invece il tuo Brave e il tuo schermo:
+| | X11 | Wayland |
+|---|---|---|
+| Invisibile (predefinito) | `Xvfb` | `cage` senza schermo |
+| `--visual true` | `Xephyr` in finestra | `cage` in finestra |
+| Screenshot | `scrot`, `maim` o `import` | `grim` |
+| Scorrimento | `xdotool` | `wtype` |
 
-- **Mouse e tastiera:** non usarli durante la ricerca. Su Wayland lo scorrimento è manuale.
-- **Screenshot:** su X11 servono `xprop`, `xdotool` e `maim` (o `scrot`), e viene fotografata solo la finestra di Brave. Su Wayland si usa `grim`, che riprende **tutto lo schermo**. Senza strumenti, gli screenshot si salvano a mano.
-- **Account:** è il tuo profilo Brave. Se hai fatto l'accesso a Facebook, le visite sono collegate al tuo account.
-- **Schede:** quelle aperte vanno chiuse a mano.
-
-In entrambi i casi:
-
-- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio.
+- **Pacchetti mancanti:** lo script li elenca, spiega il motivo e li installa tutti insieme con `pkexec` (`pacman`, `apt` o `dnf`). Se annulli, si ferma e salva lo stato nel JSON.
+- **Anteprima:** su X11 è un riquadro in basso a destra che non prende il focus e lascia passare i clic; si chiude da solo alla fine. Su Wayland è una finestra normale: può prendere il focus all'apertura e non va cliccata.
+- **Strumenti esclusi su Wayland:** `ydotool`, `gnome-screenshot` e `spectacle` agirebbero sul desktop reale; `weston` e `kwin_wayland` non offrono i protocolli usati da `grim` e `wtype`.
+- **Avanzamento:** lo script stampa ogni passo e un segnale ogni 12 secondi circa; lo stato è anche in `screens/<run>/progress.json`.
+- **Profili:** stanno in `~/.local/share/ad-library-scout/<browser>-profile`. La schermata di benvenuto viene saltata; con Brave Origin si usa la versione gratuita per Linux.
+- **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio. Firefox in versione snap potrebbe non poter usare il profilo separato.
 
 ## Report
 
@@ -152,7 +155,7 @@ In `output_dir` trovi:
 
 ## Pause e blocchi
 
-Lo script usa un solo browser e una sola tab, con pause casuali. Una raccolta con 15 candidati richiede di solito 25-35 minuti. Le pause riducono il carico, ma non garantiscono di evitare blocchi.
+Lo script usa un solo browser e una sola tab, con pause casuali. Una raccolta con 15 candidati richiede di solito 5-12 minuti, oppure 25-35 con `playwright`. Le pause riducono il carico, ma non garantiscono di evitare blocchi.
 
 Se compare un captcha, un blocco temporaneo o un rate limit, lo script salva i risultati parziali e si ferma. Non tenta di aggirarlo: aspetta alcune ore prima di riprovare e non abbassare le pause.
 
@@ -165,7 +168,7 @@ I termini di Meta limitano la raccolta automatica di dati senza autorizzazione. 
 ```bash
 rm -rf ~/.claude/skills/ad-library-scout
 rm -rf ~/.config/ad-library-scout          # config
-rm -rf ~/.local/share/ad-library-scout     # report e profilo del browser
+rm -rf ~/.local/share/ad-library-scout     # report e profili del browser
 ```
 
 ## Licenza
