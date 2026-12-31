@@ -44,7 +44,8 @@ Apri Claude Code in qualsiasi cartella e scrivi:
 
 - **Primo avvio:** ti chiede solo come vuoi essere chiamato.
 - **Avvii successivi:** ti saluta e chiede cosa cercare.
-- **Prima di ogni ricerca:** mostra un riepilogo e aspetta il tuo "procedi" o "ok".
+- **Prima di ogni ricerca:** mostra un riepilogo e un menu da usare con frecce e Invio: `PROCEDI`, `CHANGE KEYWORD`, `CANCEL`.
+- **Durante la ricerca:** barra, percentuale e `[passo/8]` nel terminale, senza altre domande fino al resoconto.
 
 Se Claude Code era già aperto durante l'installazione e non trova la skill, riavvialo.
 
@@ -129,7 +130,7 @@ Un browser normale, con un profilo separato e vuoto, lavora su un display virtua
 - **Pacchetti mancanti:** lo script li elenca, spiega il motivo e li installa tutti insieme con `pkexec` (`pacman`, `apt` o `dnf`). Se annulli, si ferma e salva lo stato nel JSON.
 - **Anteprima:** su X11 è un riquadro in basso a destra che non prende il focus e lascia passare i clic; si chiude da solo alla fine. Su Wayland è una finestra normale: può prendere il focus all'apertura e non va cliccata.
 - **Strumenti esclusi su Wayland:** `ydotool`, `gnome-screenshot` e `spectacle` agirebbero sul desktop reale; `weston` e `kwin_wayland` non offrono i protocolli usati da `grim` e `wtype`.
-- **Avanzamento:** lo script stampa ogni passo e un segnale ogni 12 secondi circa; lo stato è anche in `screens/<run>/progress.json`.
+- **Avanzamento:** lo script stampa ogni passo e un segnale ogni 5 secondi circa; lo stato è anche in `screens/<run>/progress.json`.
 - **Profili:** stanno in `~/.local/share/ad-library-scout/<browser>-profile`. La schermata di benvenuto viene saltata; con Brave Origin si usa la versione gratuita per Linux.
 - **Limiti:** lo script non vede lo status HTTP né il testo delle pagine. Le date sono solo quelle viste nella ricerca (`solo_ricerca`) e la landing può essere la home del sito, se la scheda mostra solo il dominio. Firefox in versione snap potrebbe non poter usare il profilo separato.
 

@@ -1,6 +1,7 @@
 ---
 name: ad-library-scout
 description: Cerca nella Meta Ad Library i 5 migliori prodotti fisici o digitali per una keyword, venduti da piccoli e medi store o creator su Facebook e Instagram (USA, inserzioni attive da più di 14 giorni). Legge inserzioni e landing, scarta grandi aziende e offerte non reali e genera un report con brief per sito e checkout Stripe. Usala quando l'utente vuole fare ricerca prodotti, trovare prodotti vincenti da vendere o analizzare inserzioni nella Meta Ad Library.
+allowed-tools: Bash(~/.claude/skills/ad-library-scout/run.sh:*)
 ---
 
 # Ad Library Scout
@@ -13,7 +14,8 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 ## Regole fisse
 
 - Non chiedere MAI lingua, paese, piattaforme, finestra di 3 mesi, soglia di 14 giorni o numero di prodotti (5): sono già fissi nella config.
-- NON avviare MAI lo script senza conferma esplicita ("procedi" / "ok") data dopo il riepilogo del passo 3. La sola keyword non è una conferma.
+- NON avviare MAI lo script senza conferma esplicita: la voce PROCEDI del menu al passo 3. La sola keyword non è una conferma.
+- Dopo PROCEDI vai avanti fino al resoconto finale senza fare domande, chiedere altre conferme o chiudere il turno tra una fase e l'altra. Fermati prima solo per un errore, un blocco di Meta o un'installazione annullata.
 - Una sola ricerca alla volta. Non avviare mai due istanze dello script.
 
 - Non chiedere se il prodotto è fisico o digitale: lo stabilisci tu al passo 5.
@@ -25,7 +27,12 @@ Se uno dei due file manca, chiedi di eseguire `./install.sh` dalla cartella del 
 
 ## Messaggi di stato
 
-Scrivi all'utente una riga breve all'inizio di ogni fase, senza aspettare che la chieda: caricamento della skill, avvio della raccolta, lettura degli screenshot, apertura delle landing, filtro oltre 14 giorni e punteggi, report. Se chiede a che punto sei, leggi `progress.json` (percorso stampato dallo script, in `screens/<run>/`) e riporta `step`, `detail` e `updated_at`.
+I passi sono 8: lo script mostra da solo barra, percentuale e `[n/8]` per i passi 1-4, 6 e 8. Tu scrivi una riga breve prima di iniziare i tuoi, nello stesso formato:
+
+- `[5/8] Leggo gli screenshot (N)`
+- `[7/8] Valuto N candidati: filtro oltre 14 giorni e punteggi`
+
+Se sono molti, aggiungi un aggiornamento a metà (es. `[7/8] Valutati 8 candidati su 15`).
 
 ## Flusso
 
@@ -47,7 +54,7 @@ Saluta l'utente usando `user_name` e chiedi SOLO:
 
 ### 3. Conferma
 
-Mostra questo riepilogo e aspetta. Se la config è stata modificata a mano, usa i suoi valori.
+Mostra questo riepilogo. Se la config è stata modificata a mano, usa i suoi valori.
 
 > **Keyword:** <keyword>
 > **Lingua / paese:** inglese (`US`)
@@ -56,23 +63,32 @@ Mostra questo riepilogo e aspetta. Se la config è stata modificata a mano, usa 
 > **Periodo:** ultimi 3 mesi
 > **Risultato:** top 5 prodotti, fisici o digitali, di piccoli e medi store o creator
 > **Controllo:** inserzione più vecchia attiva da più di 14 giorni
->
-> Scrivi "procedi" o "ok" per avviare.
 
-Se l'utente cambia keyword, mostra di nuovo il riepilogo e aspetta una nuova conferma.
+Subito dopo, nello stesso turno, apri il menu con lo strumento AskUserQuestion (l'utente sceglie con le frecce e conferma con Invio). Non chiedere di scrivere "procedi". Una sola domanda, scelta singola, header `Ricerca`, testo `Avvio la ricerca per "<keyword>"?` e queste opzioni, in quest'ordine:
+
+1. `PROCEDI`: avvia la ricerca e va avanti fino al resoconto
+2. `CHANGE KEYWORD`: scegli un'altra parola chiave
+3. `CANCEL`: chiudi la skill senza cercare
+
+- **PROCEDI:** vai al passo 4.
+- **CHANGE KEYWORD:** chiedi di nuovo solo la keyword (passo 2, senza saluto), poi mostra il nuovo riepilogo e il menu.
+- **CANCEL**, o menu chiuso senza scegliere: scrivi "Ricerca annullata." e termina. Non avviare nulla.
+- **Testo libero:** se è una keyword, trattalo come CHANGE KEYWORD con quella keyword; se è un consenso chiaro ("ok", "procedi"), vale PROCEDI.
+
+Se AskUserQuestion non è disponibile, scrivi le tre opzioni come testo e aspetta la risposta.
 
 ### 4. Esecuzione
 
 Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
 1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
-2. Avvia in background e aspetta la fine:
+2. Avvia in PRIMO PIANO, mai in background, con `timeout` 600000: così l'utente vede l'avanzamento nel terminale. Non filtrare e non reindirizzare l'output:
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --query 'KEYWORD'
 ```
 
-3. Di' che stai leggendo gli screenshot, poi leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
+3. Scrivi la riga `[5/8]`, poi leggi con Read ogni `shot_*.png` della cartella stampata. Se il testo è troppo piccolo, ritaglia l'immagine nella cartella temporanea e rileggi.
 4. Scrivi `ads.json` nella stessa cartella:
 
 ```json
@@ -92,11 +108,13 @@ Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
    - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Esegui in background, avvisando che apri fino a 15 landing (di solito 3-7 minuti):
+5. Avvia, sempre in primo piano con `timeout` 600000, l'apertura delle landing (fino a 15, di solito 3-7 minuti):
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --import-ads 'PERCORSO-raw.json'
 ```
+
+Se il comando supera i 10 minuti e passa in background, dillo e aspetta la notifica di fine: non avviarne un altro.
 
 6. Vai al passo 5. `landing_text.txt` non esiste. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
 
@@ -113,9 +131,11 @@ Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
 - `--dry-run` con `--query`: dati fittizi, dillo sempre all'utente. La conferma serve anche in questo caso. Classificazione e report sono già fatti: salta al passo 7.
 - `--check-only` con `--query`, solo se l'utente chiede una diagnosi: mostra browser, display, strumenti e pacchetti mancanti, senza aprire pagine né installare.
 
-**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti: salta i punti 3-6 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
+**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background: salta i punti 3-6 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
 
 ### 5. Lettura e classificazione (obbligatorio)
+
+Scrivi la riga `[7/8]`.
 
 Apri la raccolta grezza e lavora su OGNI elemento di `candidates`, compresi quelli che sembrano da scartare. Nella cartella `candidates/<id>/` leggi con lo strumento Read:
 
@@ -150,8 +170,6 @@ Poi scrivi `candidates/<id>/classification.json`:
 Giudica solo ciò che vedi. Se la landing non è leggibile e la scheda non mostra un'offerta chiara, usa `has_real_offer: false` e scrivi "offerta non verificabile". Non visitare tu le pagine per completare i dati e non alzare i punteggi per arrivare a 5.
 
 ### 6. Selezione finale
-
-Di' all'utente che stai applicando il filtro oltre 14 giorni e i punteggi.
 
 Quando tutti i candidati hanno la classificazione:
 
