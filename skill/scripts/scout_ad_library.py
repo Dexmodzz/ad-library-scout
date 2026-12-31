@@ -47,8 +47,9 @@ BROWSER_MODES = ("playwright", "real_browser")
 SEARCH_SHOTS, SEARCH_SHOTS_SMALL = 10, 18  # schermo alto, schermo basso
 HIDDEN_SCREEN, VISUAL_SCREEN, CAGE_SCREEN = (1600, 1800), (1280, 800), (1280, 720)
 PROFILES_DIR = Path("~/.local/share/ad-library-scout").expanduser()
-STEPS = ("Preparo l'ambiente", "Avvio lo schermo virtuale", "Apro la libreria", "Scorro i risultati",
-         "Leggo gli screenshot", "Apro le landing", "Valuto i candidati", "Creo il report")  # 5 e 7 li svolge Claude
+# Gli stessi nomi sono in mod/hooks/progress.ts. I passi 3 e 6 li svolge Claude.
+STEPS = ("Apro la libreria", "Scorro i risultati", "Leggo gli screenshot", "Preparo i candidati",
+         "Apro le landing", "Valuto i candidati", "Applico i filtri", "Creo il report")
 TOTAL_STEPS = len(STEPS)
 HEARTBEAT_SEC = 5
 
@@ -603,7 +604,7 @@ def finalize(raw_path: Path) -> int:
 
     progress = Progress(progress_path(raw_path.parent, raw["run_id"]))
     progress.state["screenshots_count"] = len(raw.get("screenshots", []))
-    progress.resume(TOTAL_STEPS, "selezione")
+    progress.resume(7, "selezione")
     progress.update(f"filtro e ordino {len(verdicts)} candidati")
     filters, dropped, kept, discarded = raw["filters"], {}, [], []
     for record in raw["candidates"]:
@@ -619,6 +620,7 @@ def finalize(raw_path: Path) -> int:
     discarded = [discarded_row(record, verdict, f"idoneo, ma oltre i primi {len(best)}")
                  for record, verdict in kept[len(best):]] + discarded + raw.get("excluded", [])
 
+    progress.update("scrivo JSON e Markdown", 8, "report")
     report = {k: raw[k] for k in ("run_id", "query", "dry_run", "stop_reason", "generated_at", "search_url",
                                   "filters", "ads_scanned", "ads_excluded_marketplaces")}
     report.update({
@@ -1098,7 +1100,7 @@ class BrowserSource:
 # ------------------------------------------------------------------- avanzamento
 
 def step_row(step: int, percent: int, seconds: float, detail: str = "") -> str:
-    """Riga in stile gestore di pacchetti: [3/8] Apro la libreria  45% |█████░░░| 00m12s."""
+    """Riga in stile gestore di pacchetti: [1/8] Apro la libreria  45% |█████░░░| 00m12s."""
     bar = "█" * (percent // 5) + "░" * (20 - percent // 5)
     row = f"[{step}/{TOTAL_STEPS}] {STEPS[step - 1]:<26}{percent:3d}% |{bar}| {int(seconds) // 60:02d}m{int(seconds) % 60:02d}s"
     return f"{row}  {detail}".rstrip()
@@ -1432,8 +1434,8 @@ class RealBrowserSource:
     def __enter__(self):
         # Se il comando viene fermato, __exit__ deve comunque chiudere browser e display.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
-        self.numbered = self.progress.state["step"] < 2  # nella fase delle landing i passi 1 e 2 sono già fatti
-        self.progress.update("browser, display e strumenti", *((1, "ambiente") if self.numbered else ()))
+        first = self.progress.state["step"] == 0  # nella fase delle landing il passo è già impostato
+        self.progress.update("preparo browser e schermo virtuale", *((1, "apertura") if first else ()))
         self.plan = ensure_environment(self.cfg, self.visual, self.progress)
         try:
             self._start_display()
@@ -1511,8 +1513,7 @@ class RealBrowserSource:
             "GDK_BACKEND": self.plan["session"], "MOZ_ENABLE_WAYLAND": str(int(wayland)),
             "DBUS_SESSION_BUS_ADDRESS": "disabled:", "NO_AT_BRIDGE": "1",
         })
-        self.progress.update(f"Display {name} pronto ({self.plan['display']})",
-                             *((2, "display") if self.numbered else ()))
+        self.progress.update(f"Display {name} pronto ({self.plan['display']})")
 
     def _pause(self) -> None:
         time.sleep(random.uniform(self.cfg["delay_min_sec"], self.cfg["delay_max_sec"]))
@@ -1589,7 +1590,8 @@ class RealBrowserSource:
 
     def landing(self, url: str, folder: Path, record: dict) -> None:
         number, total = self.position
-        self.progress.update(f"{number}/{total} {urlsplit(url).hostname}", done=(number - 1) / total, parts=total)
+        self.progress.update(f"{number}/{total} {urlsplit(url).hostname}", 5, "landing",
+                             done=(number - 1) / total, parts=total)
         self.open(url)
         path = folder / "landing_top.png"
         if self.shot(path):
@@ -1799,10 +1801,10 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
 
     def job(progress: Progress) -> None:
         with RealBrowserSource(cfg, visual, progress) as source:
-            progress.update(f"con {source.plan['browser'][0]}", 3, "apertura")
+            progress.update(f"con {source.plan['browser'][0]}")
             source.open(report["search_url"])
             total = source.shots_wanted + extra
-            progress.update("puoi continuare a usare il PC", 4, "scroll", done=0, parts=total)
+            progress.update("puoi continuare a usare il PC", 2, "scroll", done=0, parts=total)
             for number in range(1, total + 1):
                 name = f"shot_{number:02d}.png"
                 if source.shot(screens / name):
@@ -1841,7 +1843,7 @@ def import_ads(cfg: dict, raw_path: Path, visual: bool) -> int:
             error = BlockedError(blocked)
             error.url = report["search_url"]
             raise error
-        progress.resume(6, "landing")
+        progress.resume(4, "candidati")
         progress.update(f"{len(ads)} inserzioni trascritte")
         with RealBrowserSource(cfg, visual, progress) as source:
             source.ads, source.cards = ads, cards
@@ -1904,10 +1906,10 @@ def execute(cfg: dict, query: str, dry_run: bool, headless: bool, visual: bool) 
 
     def job(progress: Progress) -> None:
         if demo:
-            progress.update("Raccolta simulata (dry-run)", 6, "landing")
+            progress.update("Raccolta simulata (dry-run)", 5, "landing")
             run_pipeline(demo, cfg, query, today, report, output_dir)
         else:
-            progress.update("Raccolta automatica con Playwright", 6, "landing")
+            progress.update("Raccolta automatica con Playwright", 5, "landing")
             with BrowserSource(cfg, headless) as source:
                 run_pipeline(source, cfg, query, today, report, output_dir)
 
