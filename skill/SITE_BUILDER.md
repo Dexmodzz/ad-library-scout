@@ -160,7 +160,7 @@ Altrimenti scrivi il messaggio del tuo caso e chiudi il turno: l'utente risponde
 >
 > Se non hai preferenze scrivi `ok`: decido io e ti mostro tutto prima di iniziare.
 
-**Caso A senza sito di riferimento:** se `product_site_url` è `N/D` (in un vecchio report senza questo campo guarda `landing_url`: vuoto o di Facebook vale `N/D`), usa invece questo messaggio:
+**Caso A senza sito di riferimento:** se `product_site_url` è `N/D` (il motivo è in `product_site_issue`; in un vecchio report senza questo campo guarda `landing_url`: vuoto o di Facebook vale `N/D`), usa invece questo messaggio:
 
 > **Sito per: <nome del prodotto>**
 > Nel report non c'è il link al sito di questo prodotto. Incolla qui l'indirizzo del sito reale (non quello di Facebook), oppure scrivi `procedi` per usare solo nome e descrizione.

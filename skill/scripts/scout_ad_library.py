@@ -46,6 +46,11 @@ LANDING_TEXT_CHARS = 2000
 BROWSER_MODES = ("playwright", "real_browser")
 SEARCH_SHOTS, SEARCH_SHOTS_SMALL = 10, 18  # schermo alto, schermo basso
 HIDDEN_SCREEN, VISUAL_SCREEN, CAGE_SCREEN = (1600, 1800), (1280, 800), (1280, 720)
+# Pagina di un'inserzione: basso, così il pulsante della scheda sta sempre nello stesso punto; largo, perché
+# il browser accorcia l'indirizzo mostrato in basso.
+DETAIL_SCREEN = (1900, 800)
+LOADED_BYTES = 0.09  # peso del PNG per pixel: una pagina ancora vuota sta sotto (circa 0,05), una caricata sopra (0,16)
+LOAD_CHECKS = 8
 PROFILES_DIR = Path("~/.local/share/ad-library-scout").expanduser()
 # Gli stessi nomi sono in mod/hooks/progress.ts. I passi 3 e 6 li svolge Claude.
 STEPS = ("Apro la libreria", "Scorro i risultati", "Leggo gli screenshot", "Preparo i candidati",
@@ -79,6 +84,10 @@ PACKAGES = {  # solo dove il pacchetto ha un nome diverso dal comando
 }
 WHEEL_PIXELS = 132  # scorrimento massimo per scatto della rotella (Firefox; Chromium 120)
 PRODUCT_TYPES = ("physical", "digital", "other")
+MIN_ACTIVE_ADS = 2  # una pagina con una sola inserzione attiva non è un prodotto collaudato
+LIBRARY_TITLE = "Ad Library"
+# Perché manca il sito del prodotto. Quelli di DETAIL_ISSUES li scrive Claude in details.json.
+DETAIL_ISSUES = ("no_cta_visible", "link_not_readable", "auth_wall", "ad_page_not_loaded")
 
 # Mai piccoli store: esclusi prima della raccolta. Gli altri casi li valuta Claude.
 # Pagine e chat di Meta: non sono il sito del prodotto.
@@ -227,6 +236,11 @@ def ad_url(ad_id: str) -> str:
     return f"{LIBRARY_URL}?{urlencode({'id': ad_id})}"
 
 
+def ad_detail_url(cfg: dict, ad_id: str) -> str:
+    """Pagina della singola inserzione: mostra il sito e quante inserzioni attive ha il venditore."""
+    return f"{LIBRARY_URL}?{urlencode({'active_status': 'active', 'ad_type': 'all', 'country': cfg['country'], 'id': ad_id})}"
+
+
 def unwrap_url(url: str | None) -> str:
     """Rimuove il redirect l.facebook.com e accetta solo URL http(s)."""
     if not isinstance(url, str) or not url:
@@ -285,6 +299,30 @@ def _parse_start(value) -> date | None:
     return None
 
 
+def full_url(link: str) -> str:
+    """La scheda mostra spesso solo il dominio, in maiuscolo."""
+    return f"https://{link.lower()}" if link and "://" not in link else link
+
+
+def pick_landing(sources: list[dict]) -> tuple[str, str]:
+    """Sito di destinazione e, se manca, il motivo. Un link esterno vale più di uno verso Meta."""
+    links = [s.get("link_url") for s in sources]
+    links += [link for s in sources for link in (s.get("extra_links") or []) if isinstance(link, str)]
+    links = [link for link in links if isinstance(link, str) and link and "{{" not in link]
+    urls = [url for url in map(unwrap_url, links) if url]
+    external = next((url for url in urls if not host_in(url, META_HOSTS)), "")
+    if not external:
+        captions = (_text(s.get("caption")) for s in sources)
+        shown = next((c for c in captions if re.fullmatch(r"(https?://)?([\w-]+\.)+[a-z]{2,}(/\S*)?", c, re.I)), "")
+        if shown and not host_in(full_url(shown), META_HOSTS):
+            external = full_url(shown)
+    if external:
+        return external, ""
+    if urls:
+        return urls[0], "meta_destination"
+    return "", "redirect_blocked" if links else "no_cta_in_dom"
+
+
 def normalize_ad(raw: dict) -> dict | None:
     """Converte un annuncio grezzo della Ad Library nel formato interno."""
     ad_id = str(raw.get("ad_archive_id") or "")
@@ -295,9 +333,11 @@ def normalize_ad(raw: dict) -> dict | None:
     cards = [c for c in (snap.get("cards") or []) if isinstance(c, dict)]
     sources = [snap, *cards]
 
-    def first(key, convert=_text):
-        return next((v for v in (convert(s.get(key)) for s in sources) if v), "")
+    def first(key):
+        return next((v for v in (_text(s.get(key)) for s in sources) if v), "")
 
+    landing, issue = pick_landing(sources)
+    copies = raw.get("collation_count")  # Meta mostra una volta sola le inserzioni con lo stesso contenuto
     likes = snap.get("page_like_count")
     platforms = raw.get("publisher_platform") or []
     if isinstance(platforms, str):
@@ -312,7 +352,9 @@ def normalize_ad(raw: dict) -> dict | None:
         "title": first("title"),
         "body": first("body"),
         "cta": first("cta_text"),
-        "landing_url": first("link_url", unwrap_url),
+        "landing_url": landing,
+        "link_issue": issue,
+        "same_creative_ads": copies if type(copies) is int and copies > 0 else 1,
     }
 
 
@@ -370,7 +412,7 @@ def rank_candidates(ads: list[dict], query: str, today: date) -> list[dict]:
         groups.setdefault(ad["page_id"] or ad["page_name"].lower(), []).append(ad)
     candidates = []
     for group in groups.values():
-        best = max(group, key=lambda a: (keyword_match(a, query), bool(a["landing_url"]), -a["start_date"].toordinal()))
+        best = max(group, key=lambda a: (a.get("checked", False), keyword_match(a, query), bool(a["landing_url"]), -a["start_date"].toordinal()))
         match = keyword_match(best, query)
         days = max(0, (today - min(a["start_date"] for a in group)).days)
         score = match * 10 + math.log1p(days) + math.log1p(len(group)) + (2 if best["landing_url"] else 0)
@@ -408,6 +450,27 @@ def free_name(taken, name: str) -> str:
         number += 1
         candidate = f"{name}-{number}"
     return candidate
+
+
+def site_fields(item: dict) -> dict:
+    url = product_site_url(item["landing_url"])
+    issue = None
+    if url == "N/D":
+        issue = "meta_destination" if item["landing_url"] else item.get("link_issue") or "not_recorded"
+    return {"product_site_url": url, "product_site_issue": issue}
+
+
+def count_ads(ads: list[dict], verified: bool) -> tuple[int, bool]:
+    """Inserzioni attive del venditore: quelle lette oppure, se è più alto, il totale mostrato da Meta."""
+    seen = sum(ad.get("same_creative_ads", 1) for ad in {a["ad_id"]: a for a in ads}.values())
+    total = max(ad.get("page_active_ads") or 0 for ad in ads)
+    return max(seen, total), verified or total > 0
+
+
+def single_ad_cause(count: int, verified: bool) -> str | None:
+    if count >= MIN_ACTIVE_ADS:
+        return None
+    return "una sola inserzione attiva" if verified else "una sola inserzione vista, totale non verificato"
 
 
 def load_history(output_dir: Path, run_id: str) -> list[dict]:
@@ -455,7 +518,7 @@ def same_seller(record: dict, history: list[dict]) -> list[dict]:
 def excluded_row(ad: dict, cause: str, reason: str) -> dict:
     return {"product_name": " ".join(ad["title"].split()) or f"Prodotto di {ad['page_name']}",
             "advertiser": ad["page_name"], "ad_library_url": ad_url(ad["ad_id"]), "landing_url": ad["landing_url"],
-            "cause": cause, "reason": reason}
+            "link_issue": ad.get("link_issue"), "cause": cause, "reason": reason}
 
 
 def age_fields(ads: list[dict], verified: bool, cfg: dict, today: date) -> dict:
@@ -463,13 +526,15 @@ def age_fields(ads: list[dict], verified: bool, cfg: dict, today: date) -> dict:
     pool = {a["ad_id"]: a for a in ads}
     oldest = min(pool.values(), key=lambda a: a["start_date"])
     days = (today - oldest["start_date"]).days
+    count, count_verified = count_ads(ads, verified)
     return {
         "oldest_ad_id": oldest["ad_id"],
         "oldest_ad_url": ad_url(oldest["ad_id"]),
         "oldest_ad_start_date": oldest["start_date"].isoformat(),
         "days_active": days,
         "age_ok": days > cfg["min_age_days"],
-        "active_ads_found": len(pool),
+        "active_ads_found": count,
+        "active_ads_verified": count_verified,
         "verification_scope": "inserzionista" if verified else "solo_ricerca",
     }
 
@@ -492,6 +557,7 @@ def new_record(candidate: dict, cfg: dict, today: date, report: dict) -> dict:
         **age_fields(candidate["ads"], False, cfg, today),
         "ad_landing_url": ad["landing_url"],
         "landing_url": ad["landing_url"],
+        "link_issue": ad.get("link_issue"),
         "landing_status": "non_aperta",
         "likely_relevant": candidate["likely_relevant"],
         "preliminary_score": candidate["score"],
@@ -506,6 +572,13 @@ def prepare_folder(folder: Path) -> None:
         (folder / name).unlink(missing_ok=True)
 
 
+def select_ads(ads: list[dict], query: str, today: date, history: list[dict]) -> tuple[list[dict], list]:
+    """Candidati in ordine, senza marketplace né inserzioni già mostrate; poi le inserzioni già mostrate."""
+    small = [ad for ad in ads if not host_in(ad["landing_url"], GIANT_HOSTS)]
+    fresh, seen = split_seen(small, history)
+    return rank_candidates(fresh, query, today), seen
+
+
 def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, output_dir: Path) -> None:
     """Raccolta comune a modalità reale e dry-run. Aggiorna `report` passo passo."""
     blocked = None
@@ -515,20 +588,24 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
         blocked, ads = exc, exc.ads
     ads = list({ad["ad_id"]: ad for ad in ads}.values())
     report["ads_scanned"] = len(ads)
-    small = [ad for ad in ads if not host_in(ad["landing_url"], GIANT_HOSTS)]
-    report["ads_excluded_marketplaces"] = len(ads) - len(small)
     history = [] if report["dry_run"] else load_history(output_dir, report["run_id"])
-    fresh, seen = split_seen(small, history)
+    ranked, seen = select_ads(ads, query, today, history)
+    report["ads_excluded_marketplaces"] = sum(host_in(ad["landing_url"], GIANT_HOSTS) for ad in ads)
     report["excluded"] = [excluded_row(ad, "marketplace o grande catena", "venduto su un marketplace")
                           for ad in ads if host_in(ad["landing_url"], GIANT_HOSTS)]
     report["excluded"] += [excluded_row(ad, "già mostrato", f"nella ricerca \"{p['query']}\" del {p['date']}")
                            for ad, p in seen]
-    ranked = rank_candidates(fresh, query, today)
     report["advertisers_found"] = len(ranked)
+    if source.counts_ready:  # altrimenti il totale si conosce solo dopo aver aperto la pagina del venditore
+        single = [(c, cause) for c in ranked if (cause := single_ad_cause(*count_ads(c["ads"], False)))]
+        report["excluded"] += [excluded_row(c["sample"], cause, "pagina con una sola inserzione attiva trovata")
+                               for c, cause in single]
+        ranked = [c for c in ranked if not single_ad_cause(*count_ads(c["ads"], False))]
+        log(f"Escluse {len(single)} pagine con una sola inserzione.")
     candidates = ranked[:cfg["max_candidates"]]
     report["excluded"] += [excluded_row(c["sample"], "non valutato", f"oltre i primi {len(candidates)} candidati")
                            for c in ranked[len(candidates):]]
-    log(f"Trovate {len(ads)} inserzioni di {len(ranked)} inserzionisti. Candidati grezzi: {len(candidates)}.")
+    log(f"Trovate {len(ads)} inserzioni di {report['advertisers_found']} inserzionisti. Candidati grezzi: {len(candidates)}.")
 
     def save(record: dict) -> None:
         write_atomic(output_dir / "candidates" / record["run_id"] / record["id"] / "meta.json", to_json(record))
@@ -555,12 +632,17 @@ def run_pipeline(source, cfg: dict, query: str, today: date, report: dict, outpu
         if record["likely_relevant"] and page_id:
             seen = source.advertiser(build_advertiser_url(cfg, page_id))
             record.update(age_fields([*candidate["ads"], *seen], bool(seen), cfg, today))
+            same = next((ad for ad in seen if ad["ad_id"] == record["id"] and ad["landing_url"]), None)
+            if same and product_site_url(record["ad_landing_url"]) == "N/D":
+                record.update(ad_landing_url=same["landing_url"], landing_url=same["landing_url"],
+                              link_issue=same["link_issue"])
             if not record["files"]["ad_card"] and source.capture_card(record["id"], folder / "ad_card.png"):
                 record["files"]["ad_card"] = "ad_card.png"
             save(record)
         url = record["ad_landing_url"]
         if url and is_public_url(url) and not host_in(url, SOCIAL_HOSTS):
-            if record["likely_relevant"] and record["age_ok"]:
+            single = single_ad_cause(record["active_ads_found"], record["active_ads_verified"])
+            if record["likely_relevant"] and record["age_ok"] and not single:
                 source.landing(url, folder, record)
             else:
                 record["landing_url"] = source.resolve(url)
@@ -604,7 +686,7 @@ def drop_cause(record: dict, verdict: dict, filters: dict) -> str | None:
         return "nessuna offerta reale"
     if verdict["keyword_relevance"] < filters["min_keyword_relevance"]:
         return "poco coerente con la keyword"
-    return None
+    return single_ad_cause(record["active_ads_found"], record.get("active_ads_verified", False))
 
 
 def finalize(raw_path: Path) -> int:
@@ -613,8 +695,8 @@ def finalize(raw_path: Path) -> int:
         raise ConfigError(f"{raw_path} non è una raccolta grezza (serve il file che finisce con -raw.json)")
     if raw["status"] == "in_corso":
         raise ConfigError("la raccolta non è terminata")
-    if raw["status"] == "da_leggere":
-        raise ConfigError("screenshot non ancora trascritti: scrivi ads.json ed esegui --import-ads")
+    if raw["status"] in ("da_leggere", "dettagli_da_leggere"):
+        raise ConfigError("screenshot non ancora trascritti: completa --ad-details e --import-ads")
 
     verdicts, problems = {}, []
     for record in raw["candidates"]:
@@ -663,7 +745,9 @@ def finalize(raw_path: Path) -> int:
         "discarded": discarded,
     })
     for item in report["products"] + report["discarded"]:
-        item["product_site_url"] = product_site_url(item["landing_url"])
+        item.update(site_fields(item))
+        item.pop("link_issue", None)
+    report["single_ad_pages_excluded"] = sum(d["cause"].startswith("una sola inserzione") for d in discarded)
     folder = raw_path.parent
     name = free_name(lambda n: any((folder / f"{n}{ext}").exists() for ext in (".json", ".md")), raw["run_id"])
     json_path, md_path = folder / f"{name}.json", folder / f"{name}.md"
@@ -677,7 +761,8 @@ def finalize(raw_path: Path) -> int:
     for p in report["products"]:
         print(f"  {p['rank']}. [{p['product_type']}] {p['product_name']} | {p['advertiser']} | "
               f"coerenza {p['keyword_relevance']} | {p['days_active']} giorni")
-    print(f"Scartati: {len(discarded)} (motivi e link nel report)")
+    print(f"Scartati: {len(discarded)} (motivi e link nel report), "
+          f"di cui {report['single_ad_pages_excluded']} pagine con una sola inserzione")
     print(f"JSON: {json_path}\nMarkdown: {md_path}")
     return EXIT_OK
 
@@ -688,7 +773,8 @@ def product_name(record: dict, verdict: dict) -> str:
 
 def discarded_row(record: dict, verdict: dict, cause: str) -> dict:
     return {"product_name": product_name(record, verdict), "advertiser": record["page_name"],
-            "ad_library_url": record["ad_library_url"], "landing_url": record["landing_url"], "cause": cause,
+            "ad_library_url": record["ad_library_url"], "landing_url": record["landing_url"],
+            "link_issue": record.get("link_issue"), "cause": cause,
             "reason": " ".join(verdict["reason_keep_or_drop"].split())}
 
 
@@ -711,8 +797,10 @@ def build_product(rank: int, record: dict, verdict: dict, output_dir: Path, filt
         "oldest_ad_start_date": record["oldest_ad_start_date"],
         "days_active": record["days_active"],
         "active_ads_found": record["active_ads_found"],
+        "active_ads_verified": record.get("active_ads_verified", False),
         "verification_scope": record["verification_scope"],
         "landing_url": record["landing_url"],
+        "link_issue": record.get("link_issue"),
         # La Ad Library non espone i commenti: vanno controllati a mano.
         "comments_status": "da_verificare_commenti",
         "comments_check_url": record["ad_library_url"],
@@ -811,8 +899,11 @@ class DryRunSource:
         ("Demo Consulenza", "{q} Coaching", "example.com/call", 30, 50, (70, True, "other", False, "Consulenza generica")),
         ("Demo Lontano", "{q} Alternative", "example.com/altro", 30, 50, (40, True, "physical", True, "Prodotto diverso dalla keyword")),
         ("Demo Fuori Tema", "Unrelated", "example.com/fuori", 30, 50, (5, True, "physical", False, "Non riguarda la keyword")),
+        ("Demo Singola", "{q} Solo", "example.com/singola", 30, None, (90, True, "physical", True, "Offerta valida, ma una sola inserzione")),
         ("Demo Marketplace", "{q} Listing", "www.amazon.com/dp/demo", 60, 60, None),
     )
+
+    counts_ready = False
 
     def __init__(self, query: str, today: date):
         self.query = query
@@ -847,7 +938,7 @@ class DryRunSource:
     def advertiser(self, url: str) -> list[dict]:
         index = int(parse_qs(urlsplit(url).query)["view_all_page_id"][0]) - 9000
         sample = self.SAMPLES[index]
-        return self._load([self._raw(index, sample[3], 0), self._raw(index, sample[4], 1)])
+        return self._load([self._raw(index, days, i) for i, days in enumerate(sample[3:5]) if days])
 
     def capture_card(self, ad_id: str, path: Path) -> bool:
         path.write_bytes(placeholder_png())
@@ -916,6 +1007,8 @@ def raw_from_dom(card: dict) -> dict | None:
 
 class BrowserSource:
     """Un browser, una tab, navigazione sequenziale con pause casuali."""
+
+    counts_ready = False
 
     def __init__(self, cfg: dict, headless: bool):
         self.cfg = cfg
@@ -1165,9 +1258,11 @@ class Progress:
             completed, ended = [], time.time()
             before = {}
         self.state["run_started"] = before.get("run_started", self.state["run_started"])
+        # Il passo 4 è diviso tra script e Claude: i due tempi si sommano.
+        seconds = time.time() - ended + sum(row["seconds"] for row in completed if row["step"] == step - 1)
         completed = [row for row in completed if row["step"] < step - 1]
-        completed.append({"step": step - 1, "seconds": time.time() - ended, "detail": ""})
-        print(step_row(step - 1, 100, time.time() - ended), flush=True)
+        completed.append({"step": step - 1, "seconds": seconds, "detail": ""})
+        print(step_row(step - 1, 100, seconds), flush=True)
         self.state.update(completed=completed, step=step, phase=phase, started=time.time(),
                           changed=time.time())
 
@@ -1450,6 +1545,8 @@ class RealBrowserSource:
     ai sottoprocessi: os.environ e il display dell'utente non vengono mai toccati.
     """
 
+    counts_ready = True
+
     def __init__(self, cfg: dict, visual: bool, progress: Progress):
         self.cfg = cfg
         self.visual = visual
@@ -1609,6 +1706,41 @@ class RealBrowserSource:
         notches = max(1, int((height - 150) * 0.8 / WHEEL_PIXELS))
         self._run("xdotool", "click", "--repeat", str(notches), "--delay", "80", "5")
 
+    def on_library(self) -> bool:
+        """Dal titolo della finestra: dopo un blocco o una richiesta di login è diverso. Su Wayland non è leggibile."""
+        return self.plan["session"] == "wayland" or self._run("xdotool", "search", "--name", LIBRARY_TITLE)
+
+    def shot_when_ready(self, path: Path) -> None:
+        """Ripete lo scatto finché la pagina è piena e non cambia più, altrimenti tiene l'ultimo."""
+        wanted, before = self.size[0] * self.size[1] * LOADED_BYTES, 0
+        for _ in range(LOAD_CHECKS):
+            size = path.stat().st_size if self.shot(path) else 0
+            if size > wanted and abs(size - before) < size * 0.02:
+                return
+            before = size
+            time.sleep(3)
+
+    def detail(self, url: str, first: Path, second: Path) -> bool:
+        """Fotografa la pagina di un'inserzione, poi il fondo della scheda con il mouse sul pulsante.
+
+        Non clicca: con il puntatore sopra, il browser mostra in basso l'indirizzo di destinazione.
+        """
+        self.open(url)
+        if not self.on_library():
+            self._pause()
+        loaded = self.on_library()
+        self.shot_when_ready(first)
+        if loaded:
+            self.scroll()
+            self.scroll()
+            time.sleep(1.5)
+            if self.plan["session"] != "wayland":
+                width, height = self.size
+                self._run("xdotool", "mousemove", str(width // 2 + 187), str(height - 168))
+                time.sleep(1)
+            self.shot(second)
+        return loaded
+
     # Interfaccia usata da run_pipeline, dopo la trascrizione di Claude.
 
     def search(self, url: str) -> list[dict]:
@@ -1647,16 +1779,14 @@ def read_transcription(path: Path, screens: Path) -> tuple[str | None, list[dict
         raise ConfigError(f"{path}: 'ads' deve essere una lista di oggetti")
     ads, cards, problems = [], {}, []
     for number, row in enumerate(rows, 1):
-        link = _text(row.get("landing"))
-        if link and "://" not in link:  # la scheda mostra spesso solo il dominio
-            link = f"https://{link.lower()}"
         ad = normalize_ad({
             "ad_archive_id": row.get("ad_id"),
             "page_name": row.get("page_name"),
             "start_date": row.get("start_date"),
             "publisher_platform": row.get("platforms"),
+            "collation_count": row.get("same_creative_ads"),
             "snapshot": {"title": row.get("title"), "body": row.get("body"), "cta_text": row.get("cta"),
-                         "link_url": link},
+                         "link_url": full_url(_text(row.get("landing")))},
         })
         name = row.get("screenshot")
         if ad is None:
@@ -1664,11 +1794,52 @@ def read_transcription(path: Path, screens: Path) -> tuple[str | None, list[dict
         elif not isinstance(name, str) or Path(name).name != name or not (screens / name).is_file():
             problems.append(f"inserzione {number}: 'screenshot' non trovato in {screens}")
         else:
+            if ad["link_issue"] == "no_cta_in_dom":
+                ad["link_issue"] = "ad_page_not_opened"  # finché non si apre la pagina dell'inserzione
             ads.append(ad)
             cards[ad["ad_id"]] = screens / name
     if problems:
         raise ConfigError(f"{path}:\n  - " + "\n  - ".join(problems))
     return blocked, ads, cards
+
+
+def merge_details(path: Path, wanted: list[str], ads: list[dict]) -> str | None:
+    """Aggiunge alle inserzioni ciò che Claude ha letto nelle loro pagine. Restituisce l'eventuale blocco."""
+    if not wanted:
+        return None
+    if not path.exists():
+        raise ConfigError(f"manca {path}: leggi gli screenshot detail_*.png e scrivilo")
+    data = read_json(path)
+    blocked, rows = data.get("blocked"), data.get("ads")
+    if blocked is not None and (not isinstance(blocked, str) or not blocked.strip()):
+        raise ConfigError(f"{path}: 'blocked' deve essere null o il motivo del blocco")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ConfigError(f"{path}: 'ads' deve essere una lista di oggetti")
+    found, problems = {str(row.get("ad_id")): row for row in rows}, []
+    by_id = {ad["ad_id"]: ad for ad in ads}
+    for ad_id in wanted:
+        row, ad = found.get(ad_id), by_id.get(ad_id)
+        if ad is None:
+            continue  # ads.json corretto dopo il controllo
+        if row is None:
+            if not blocked:
+                problems.append(f"{ad_id}: manca")
+            continue
+        total, issue = row.get("page_active_ads"), row.get("link_issue")
+        link = _text(row.get("landing"))
+        url, reason = pick_landing([{"link_url": full_url(link)}])
+        if total is not None and (type(total) is not int or total < 0):
+            problems.append(f"{ad_id}: 'page_active_ads' deve essere un numero intero o null")
+        if not link and issue not in DETAIL_ISSUES:
+            problems.append(f"{ad_id}: senza 'landing' serve 'link_issue', uno tra {', '.join(DETAIL_ISSUES)}")
+        ad.update(checked=True, page_active_ads=total)
+        if url:
+            ad.update(landing_url=url, link_issue=reason)
+        elif not ad["landing_url"]:
+            ad["link_issue"] = issue or reason
+    if problems:
+        raise ConfigError(f"{path}:\n  - " + "\n  - ".join(problems))
+    return blocked
 
 
 # --------------------------------------------------------------------------- report
@@ -1686,8 +1857,9 @@ def md_link(url: str) -> str:
 def link_cells(item: dict) -> str:
     """Le due colonne finali delle tabelle: inserzione e sito del prodotto, mai mescolati."""
     site = item["product_site_url"]
+    missing = "N/D" + (f" (`{item['product_site_issue']}`)" if item["product_site_issue"] else "")
     pairs = (("inserzione", item["ad_library_url"]), (urlsplit(site).hostname or "", site))
-    return " | ".join("N/D" if url == "N/D" else f"[{label}](<{re.sub(r'[<>|]|[^!-~]', '', url)}>)"
+    return " | ".join(missing if url == "N/D" else f"[{label}](<{re.sub(r'[<>|]|[^!-~]', '', url)}>)"
                       for label, url in pairs)
 
 
@@ -1707,6 +1879,7 @@ def render_markdown(report: dict) -> str:
         f"- Inserzioni lette: {report['ads_scanned']}; candidati classificati: {report['candidates_classified']}; "
         f"validi: {report['candidates_valid']}",
         f"- Scartati: {dropped}",
+        f"- Pagine con una sola inserzione, escluse: {report['single_ad_pages_excluded']}",
         f"- [Apri la ricerca]({report['search_url']})",
         "",
     ]
@@ -1743,7 +1916,10 @@ def render_markdown(report: dict) -> str:
             f"- Piattaforme: {md(', '.join(p['platforms']) or 'non rilevate')}",
             f"- Inserzione più vecchia dell'inserzionista: {p['oldest_ad_start_date']} ({p['days_active']} giorni "
             f"attivi, verifica: `{p['verification_scope']}`): {md_link(p['oldest_ad_url'])}",
-            f"- Link Sito Prodotto: " + ("N/D" if p["product_site_url"] == "N/D" else md_link(p["product_site_url"])),
+            f"- Inserzioni attive del venditore: {p['active_ads_found']}"
+            + ("" if p["active_ads_verified"] else " (solo quelle viste nella ricerca)"),
+            "- Link Sito Prodotto: " + (f"N/D (`{p['product_site_issue']}`)" if p["product_site_issue"]
+                                        else md_link(p["product_site_url"])),
             f"- Commenti: `{p['comments_status']}`, controllare che siano almeno {p['min_comments']}: "
             f"{md_link(p['comments_check_url'])}",
             f"- Screenshot e testi: `{p['candidate_dir']}`",
@@ -1865,18 +2041,66 @@ def open_search(cfg: dict, query: str, visual: bool) -> int:
     code, _ = collect(report, output_dir, job)
     print(f"Screenshot: {len(report['screenshots'])} in {screens}")
     if code == EXIT_OK:
-        print(f"Prossimo passo: trascrivi le inserzioni in {screens / 'ads.json'}, poi esegui --import-ads.")
+        print(f"Prossimo passo: trascrivi le inserzioni in {screens / 'ads.json'}, poi esegui --ad-details.")
+    return code
+
+
+def load_transcribed(raw_path: Path) -> tuple[dict, Path, str | None, list[dict], dict[str, Path]]:
+    report = read_json(raw_path)
+    if report.get("kind") != "raccolta_grezza" or report.get("browser_mode") != "real_browser":
+        raise ConfigError(f"{raw_path} non è una raccolta fatta con browser_mode 'real_browser'")
+    screens = raw_path.parent / "screens" / report["run_id"]
+    return report, screens, *read_transcription(screens / "ads.json", screens)
+
+
+def ad_details(cfg: dict, raw_path: Path, visual: bool) -> int:
+    """real_browser, fase 2: apre la pagina delle inserzioni promettenti per leggere sito e totale del venditore."""
+    report, screens, blocked, ads, _ = load_transcribed(raw_path)
+    if blocked:
+        raise ConfigError("Meta ha bloccato la ricerca: non aprire altre pagine")
+    today = date.today()
+    ranked, _ = select_ads(ads, report["query"], today, load_history(raw_path.parent, report["run_id"]))
+    wanted = []
+    for candidate in ranked[:cfg["max_candidates"]]:
+        ad = candidate["sample"]
+        site = product_site_url(ad["landing_url"])
+        complete = site != "N/D" and len(urlsplit(site).path) > 1 and count_ads(candidate["ads"], False)[0] >= MIN_ACTIVE_ADS
+        if candidate["likely_relevant"] and age_fields(candidate["ads"], False, cfg, today)["age_ok"] and not complete:
+            wanted.append(ad["ad_id"])
+    report.update(status="in_corso", stop_reason=None, details=[], candidates=[])
+
+    def job(progress: Progress) -> None:
+        progress.resume(4, "dettagli")
+        progress.update(f"{len(wanted)} inserzioni da aprire", done=0)
+        if wanted:
+            source = RealBrowserSource(cfg, visual, progress)
+            source.size = VISUAL_SCREEN if visual else DETAIL_SCREEN
+            with source:
+                for number, ad_id in enumerate(wanted, 1):
+                    progress.update(f"{number}/{len(wanted)} inserzione {ad_id}", done=(number - 1) / len(wanted),
+                                    parts=len(wanted))
+                    loaded = source.detail(ad_detail_url(cfg, ad_id), screens / f"detail_{ad_id}_1.png",
+                                           screens / f"detail_{ad_id}_2.png")
+                    report["details"].append(ad_id)
+                    if not loaded:
+                        log("STOP: la pagina non è quella della Ad Library. Non ne apro altre: controlla lo screenshot.")
+                        break
+        report["status"] = "dettagli_da_leggere"
+
+    code, _ = collect(report, raw_path.parent, job)
+    print(f"Pagine aperte: {len(report['details'])} su {len(wanted)}, in {screens}")
+    if code == EXIT_OK:
+        print(f"Prossimo passo: scrivi {screens / 'details.json'} (se le pagine aperte sono 0 non serve), "
+              "poi esegui --import-ads.")
     return code
 
 
 def import_ads(cfg: dict, raw_path: Path, visual: bool) -> int:
-    """real_browser, fase 2: inserzioni trascritte -> candidati e screenshot delle landing."""
-    report = read_json(raw_path)
-    if report.get("kind") != "raccolta_grezza" or report.get("browser_mode") != "real_browser":
-        raise ConfigError(f"{raw_path} non è una raccolta fatta con browser_mode 'real_browser'")
-    output_dir = raw_path.parent
-    screens = output_dir / "screens" / report["run_id"]
-    blocked, ads, cards = read_transcription(screens / "ads.json", screens)
+    """real_browser, fase 3: inserzioni trascritte -> candidati e screenshot delle landing."""
+    report, screens, blocked, ads, cards = load_transcribed(raw_path)
+    if not blocked and "details" not in report:
+        raise ConfigError("esegui prima --ad-details con la stessa raccolta")
+    detail_block = None if blocked else merge_details(screens / "details.json", report["details"], ads)
     report.update(status="in_corso", stop_reason=None, attempted_url=None, candidates=[])
 
     def job(progress: Progress) -> None:
@@ -1884,13 +2108,15 @@ def import_ads(cfg: dict, raw_path: Path, visual: bool) -> int:
             error = BlockedError(blocked)
             error.url = report["search_url"]
             raise error
-        progress.resume(4, "candidati")
+        progress.resume(5, "landing")
         progress.update(f"{len(ads)} inserzioni trascritte")
         with RealBrowserSource(cfg, visual, progress) as source:
             source.ads, source.cards = ads, cards
-            run_pipeline(source, cfg, report["query"], date.today(), report, output_dir)
+            run_pipeline(source, cfg, report["query"], date.today(), report, raw_path.parent)
+        if detail_block:  # i candidati restano utilizzabili, ma i risultati sono parziali
+            raise BlockedError(detail_block, "interrotto_blocco")
 
-    return collect(report, output_dir, job)[0]
+    return collect(report, raw_path.parent, job)[0]
 
 
 def collect(report: dict, output_dir: Path, job) -> tuple[int, Path]:
@@ -1966,6 +2192,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", help="keyword o nicchia da cercare")
     parser.add_argument("--finalize", metavar="RACCOLTA",
                         help="crea il report finale da un file -raw.json già classificato")
+    parser.add_argument("--ad-details", metavar="RACCOLTA",
+                        help="real_browser: apre le pagine delle inserzioni trascritte per sito e numero di inserzioni")
     parser.add_argument("--import-ads", metavar="RACCOLTA",
                         help="real_browser: crea i candidati dalle inserzioni trascritte in ads.json")
     parser.add_argument("--config", help=f"config alternativa (predefinita: {DEFAULT_CONFIG})")
@@ -1977,10 +2205,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--headless", action="store_true", help="browser senza finestra (automatico se manca il display)")
     parser.add_argument("--set-name", metavar="NOME", help="salva user_name nella config ed esce")
     args = parser.parse_args(argv)
-    if args.set_name is None and args.finalize is None and args.import_ads is None and not (args.query or "").strip():
-        parser.error("serve --query (oppure --import-ads, --finalize o --set-name)")
-    if args.check_only and (args.dry_run or args.finalize is not None or args.set_name is not None
-                            or args.import_ads is not None):
+    other = (args.set_name, args.finalize, args.import_ads, args.ad_details)
+    if all(value is None for value in other) and not (args.query or "").strip():
+        parser.error("serve --query (oppure --ad-details, --import-ads, --finalize o --set-name)")
+    if args.check_only and (args.dry_run or any(value is not None for value in other)):
         parser.error("--check-only si usa solo con --query")
 
     visual = args.visual == "true"
@@ -1991,6 +2219,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.finalize is not None:
             return finalize(Path(args.finalize).expanduser().resolve())
         cfg = load_config(resolve_config_path(args.config))
+        if args.ad_details is not None:
+            return ad_details(cfg, Path(args.ad_details).expanduser().resolve(), visual)
         if args.import_ads is not None:
             return import_ads(cfg, Path(args.import_ads).expanduser().resolve(), visual)
         no_display = sys.platform.startswith("linux") and not (

@@ -70,7 +70,7 @@ FINE_TESTO
 
 Una barra fissa sopra il prompt (mod `ad-library-progress`) mostra da sola passo, percentuale e tempo, anche mentre leggi e classifichi. Quindi non scrivere mai barre, righe `[n/8]` o percentuali in chat, e non controllare a intervalli l'avanzamento.
 
-Avvia `--query` e `--import-ads` in background, senza altri comandi per seguirli: chiudi il turno con una frase breve e riprendi alla notifica di fine. Durante la ricerca non leggere il codice dello script: le istruzioni qui bastano.
+Avvia `--query`, `--ad-details` e `--import-ads` in background, senza altri comandi per seguirli: chiudi il turno con una frase breve e riprendi alla notifica di fine. Durante la ricerca non leggere il codice dello script: le istruzioni qui bastano.
 
 ## Flusso
 
@@ -149,7 +149,7 @@ Il menu accetta al massimo 4 voci: quando c'è `CHANGE PROJECT IDEA`, `CANCEL` n
 Scrivi etichette e descrizioni esattamente così, in inglese; le etichette in maiuscolo.
 
 - **PROCEED IN BACKGROUND:** vai al passo 4 senza aggiungere flag.
-- **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` sia a `--query` sia a `--import-ads`.
+- **PROCEED WITH LIVE PREVIEW:** vai al passo 4 e aggiungi `--visual true` a `--query`, `--ad-details` e `--import-ads`.
 - **CHANGE KEYWORD:** apri il popup `single` su `keyword.txt`. Se la ricerca parte da una descrizione, in `--text` elenca le tre alternative ("Alternative: a, b, c"). Con codice 0 avvia subito il passo 4 con la nuova keyword, in background se l'utente non aveva già scelto l'anteprima, mantenendo il progetto. Con 10 torna a questo menu.
 - **CHANGE PROJECT IDEA:** apri il popup `multi` su `project_idea.txt`. Con codice 0 trova una nuova keyword, salvala in `keyword.txt` e mostra il nuovo riepilogo e il menu: la keyword l'hai scelta tu, quindi l'utente deve vederla prima di cercare. Con 10 torna a questo menu.
 - **CANCEL**, o menu chiuso senza scegliere: scrivi "Search cancelled." e termina. Non avviare nulla.
@@ -161,7 +161,7 @@ Se AskUserQuestion non è disponibile, scrivi le opzioni come testo e aspetta la
 
 Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword e nome tra apici singoli; un apostrofo interno si scrive `'\''`.
 
-1. Avvisa l'utente: la ricerca dura di solito 2-5 minuti e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
+1. Avvisa l'utente: la ricerca dura di solito 10-20 minuti in tutto e avviene su un display virtuale, quindi può continuare a usare il PC. Se manca un componente, comparirà una finestra di sistema che spiega cosa installare e chiede la password.
 2. Avvia in background (vedi "Avanzamento"):
 
 ```bash
@@ -178,23 +178,46 @@ Passa la keyword in minuscolo, anche se nel menu era in maiuscolo. Passa keyword
     {
       "ad_id": "1234567890", "page_name": "Nome pagina", "start_date": "2026-11-20",
       "platforms": ["facebook", "instagram"], "title": "Titolo", "body": "Testo visibile",
-      "cta": "Shop now", "landing": "example.com", "screenshot": "shot_01.png"
+      "cta": "Shop now", "landing": "example.com", "same_creative_ads": 1, "screenshot": "shot_01.png"
     }
   ]
 }
 ```
 
    - Una voce per inserzione, senza duplicati. `ad_id` è il Library ID, `start_date` la data "Started running on".
+   - `same_creative_ads`: il numero nella riga "N ads use this creative and text"; se la riga non c'è, `1`. In queste schede Meta nasconde sito e pulsante: lascia `landing` vuoto, lo trova il punto 5.
    - Trascrivi solo ciò che leggi con certezza: se ID o data non sono leggibili, salta l'inserzione. Non inventare e non completare cifre. Gli altri campi illeggibili restano `""`.
    - Se gli screenshot non mostrano la Ad Library (pagina vuota, schermata di benvenuto del browser), non è un blocco di Meta: fermati e riporta il problema.
    - Se vedi un errore, un captcha, un blocco o una richiesta di login, metti il motivo in `blocked` e `"ads": []`. Vale la regola del codice 3: fermati, non riprovare.
-5. Avvia in background l'apertura delle landing (fino a 15, di solito 3-7 minuti):
+5. Avvia in background l'apertura delle pagine delle inserzioni più promettenti (fino a 15, di solito 2-6 minuti). Serve a trovare il sito del prodotto e quante inserzioni attive ha il venditore:
+
+```bash
+~/.claude/skills/ad-library-scout/run.sh --ad-details 'PERCORSO-raw.json'
+```
+
+   Poi leggi con Read `detail_<id>_1.png` e `detail_<id>_2.png` di ogni pagina aperta e scrivi `details.json` nella stessa cartella (se le pagine aperte sono 0 non serve):
+
+```json
+{
+  "blocked": null,
+  "ads": [
+    {"ad_id": "1234567890", "page_active_ads": 160, "landing": "https://www.example.com/products/planner", "link_issue": null}
+  ]
+}
+```
+
+   - Una voce per ogni inserzione aperta. Controlla che il Library ID nella finestra "Link to ad" sia quello giusto. Se la finestra manca, usa la scheda con lo stesso Library ID e solo il dominio scritto lì: l'indirizzo in basso può essere di un'altra inserzione.
+   - `page_active_ads`: il numero vicino al nome della pagina ("~160 results" = 160, "1 result" = 1); `null` se non si legge.
+   - `landing`: nella seconda immagine il browser mostra in basso `l.facebook.com/l.php?u=<indirizzo>&h=...`. Copia solo `<indirizzo>`, fino a `&h=`. Se nell'indirizzo ci sono i puntini `...` prima di `&h=`, o l'indirizzo non compare, usa il dominio scritto sopra il titolo dell'annuncio. Non completare mai le parti mancanti.
+   - `link_issue`: `null` se c'è `landing`. Altrimenti il motivo: `no_cta_visible` (nessun sito né pulsante), `link_not_readable` (il pulsante c'è, ma l'indirizzo non si legge), `auth_wall` (chiede il login), `ad_page_not_loaded` (pagina vuota, errore o inserzione diversa).
+   - Se vedi un captcha, un blocco o una richiesta di login che ferma la pagina, metti il motivo in `blocked` e scrivi solo le inserzioni lette. Non rilanciare `--ad-details`: prosegui con il punto 6 e vale la regola del codice 3.
+6. Avvia in background l'apertura delle landing (fino a 15, di solito 3-7 minuti). Le pagine con una sola inserzione attiva vengono escluse qui:
 
 ```bash
 ~/.claude/skills/ad-library-scout/run.sh --import-ads 'PERCORSO-raw.json'
 ```
 
-6. Vai al passo 5. `landing_text.txt` non esiste. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
+7. Vai al passo 5. `landing_text.txt` non esiste. `ad_card.png` è lo screenshot dell'intera ricerca: valuta solo l'inserzione indicata in `meta.json`.
 
 | Codice di uscita | Significato | Cosa fare |
 |---|---|---|
@@ -209,7 +232,7 @@ Non usare mai `sudo` per installare i pacchetti: lo fa lo script con `pkexec`.
 - `--dry-run` con `--query`: dati fittizi, dillo sempre all'utente. La conferma serve anche in questo caso. Classificazione e report sono già fatti: salta al passo 7.
 - `--check-only` con `--query`, solo se l'utente chiede una diagnosi: mostra browser, display, strumenti e pacchetti mancanti, senza aprire pagine né installare.
 
-**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background: salta i punti 3-6 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
+**Con `browser_mode: "playwright"` nella config** `--query` raccoglie da solo anche le landing in 25-35 minuti, quindi va avviato in background: salta i punti 3-7 e vai al passo 5. Qui `--check-only` fa una richiesta reale a Meta: non ripeterla per insistere dopo un blocco.
 
 ### 5. Lettura e classificazione (obbligatorio)
 
@@ -257,7 +280,7 @@ Quando tutti i candidati hanno la classificazione:
 ~/.claude/skills/ad-library-scout/run.sh --finalize 'PERCORSO-raw.json'
 ```
 
-Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65 o inserzione più vecchia attiva da 14 giorni o meno. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
+Lo script scarta i candidati con `already_shown: true`, `is_small_or_mid_store: false`, `has_real_offer: false`, `product_type: "other"`, `keyword_relevance` sotto 65 inserzione più vecchia attiva da 14 giorni o meno, oppure una sola inserzione attiva della pagina. Ordina gli altri per `keyword_relevance` e scrive il report JSON e Markdown con i 5 migliori. Se segnala classificazioni mancanti o non valide, correggile e riesegui: non modificare a mano il report.
 
 ### 7. Consegna
 
@@ -265,11 +288,22 @@ Leggi il report JSON finale e presenta, in quest'ordine:
 
 1. **Prodotti idonei** (`products`): una tabella con queste colonne: `#`, `Prodotto`, `Venditore`, `Tipo` (fisico o digitale), `Coerenza`, `Giorni attivi`, `Link Ad Library`, `Link Sito Prodotto`.
    - `Link Ad Library` = `ad_library_url`: serve solo a vedere l'inserzione.
-   - `Link Sito Prodotto` = `product_site_url`: il sito dell'inserzionista. Se vale `N/D` scrivi `N/D`. Non unire mai i due link e non mettere un indirizzo di Facebook in questa colonna. Se è solo la home, l'inserzione mostrava solo il dominio.
+   - `Link Sito Prodotto` = `product_site_url`: il sito dell'inserzionista. Se vale `N/D` scrivi `N/D` e, tra parentesi, il motivo in `product_site_issue`. Non unire mai i due link e non mettere un indirizzo di Facebook in questa colonna. Se è solo la home, l'inserzione mostrava solo il dominio.
    - Scrivi gli indirizzi per intero.
 2. **Riga finale**, sempre, subito sotto la tabella e anche con zero prodotti: `File salvati: <files.markdown> e <files.json>`, con i percorsi completi presi dal report.
-3. **Dettagli** di ogni prodotto idoneo, in poche righe: motivo, piattaforme, stato commenti.
-4. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`), `Link Ad Library` e `Link Sito Prodotto`. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file.
+3. **Dettagli** di ogni prodotto idoneo, in poche righe: motivo, inserzioni attive del venditore (`active_ads_found`), piattaforme, stato commenti.
+4. **Scartati** (`discarded`): tabella con prodotto, venditore, motivo in parole semplici (`cause` e `reason`), `Link Ad Library` e `Link Sito Prodotto`. Riportali tutti fino a 20; se sono di più, mostra i primi 20 e di' quanti altri sono nel file. Prima della tabella scrivi quante pagine sono state escluse perché hanno una sola inserzione (`single_ad_pages_excluded`): non sono mai selezionabili nel tab `Product`. Se la causa è "totale non verificato", di' che la pagina potrebbe averne altre.
+
+| `product_site_issue` | Significato |
+|---|---|
+| `no_cta_in_dom`, `no_cta_visible` | L'inserzione non ha un link a un sito |
+| `meta_destination` | Il link porta a Facebook, Instagram, Messenger o WhatsApp |
+| `redirect_blocked` | Il collegamento di Meta non contiene un indirizzo valido |
+| `link_not_readable` | Il pulsante c'è, ma l'indirizzo non si legge |
+| `auth_wall` | Meta chiede il login |
+| `ad_page_not_loaded` | La pagina dell'inserzione non si è aperta |
+| `ad_page_not_opened` | Pagina non aperta: inserzione troppo recente, fuori tema o oltre i primi 15 |
+| `not_recorded` | Vecchia raccolta, motivo non salvato |
 
 Ogni ricerca crea file nuovi: non sovrascrivere, rinominare o cancellare mai i report precedenti.
 

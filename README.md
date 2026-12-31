@@ -105,7 +105,8 @@ python3 skill/scripts/scout_ad_library.py --dry-run --query "digital planner"
 |---|---|
 | `--query` | Keyword or niche |
 | `--finalize` | Creates the report from a `-raw.json` collection that has already been classified |
-| `--import-ads` | `real_browser` only: creates the candidates from the ads transcribed in `ads.json` |
+| `--ad-details` | `real_browser` only: opens the pages of the most promising ads to find the product site and how many active ads the seller has |
+| `--import-ads` | `real_browser` only: creates the candidates from `ads.json` and `details.json` |
 | `--dry-run` | Made-up data, no browser |
 | `--visual true` (or `--virt true`) | Shows the virtual display in a preview window. Default: `false` |
 | `--check-only` | With `--query`: lists the browser, display, tools and missing packages without opening anything. With `playwright`, it instead sends one request to the Ad Library and prints the HTTP status |
@@ -156,7 +157,8 @@ A normal browser with a separate, empty profile runs on a virtual display: you c
 
 1. The script scrolls through the results and takes screenshots.
 2. Claude transcribes the readable ads into `screens/<run>/ads.json`.
-3. `--import-ads` creates the candidates and takes screenshots of the landing pages.
+3. `--ad-details` opens up to 15 ad pages, one at a time. Hovering over the ad button, without clicking, makes the browser show the destination address. Claude reads the screenshots and writes `details.json`.
+4. `--import-ads` drops the pages with a single active ad, creates the candidates and takes screenshots of the landing pages.
 
 | | X11 | Wayland |
 |---|---|---|
@@ -179,6 +181,8 @@ In `output_dir` you will find:
 - `<date>-<keyword>.json` and `.md`: the final report, with a table of suitable products and one of discarded products, each with a reason and two separate links: `Link Ad Library` (the ad) and `Link Sito Prodotto` (the advertiser's own site, or `N/D`). Details and a brief for each product follow;
 - `<date>-<keyword>-raw.json`: the raw collection;
 - `candidates/<run>/<id>/`: `ad_card.png`, `meta.json`, `landing_top.png`, `landing_text.txt` and `classification.json`.
+
+Pages with only one active ad are never suitable: they are listed among the discarded products. When the product site is `N/D`, `product_site_issue` says why (for example `no_cta_visible`, `meta_destination`, `auth_wall`).
 
 Every search creates new files. Existing ones are never overwritten: if a name is taken, `-2`, `-3` and so on is added.
 
