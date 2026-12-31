@@ -31,7 +31,7 @@ La skill si avvia con `/ad-library-scout`: la modalità, invisibile o con antepr
 
 `--visual true` (o `--virt true`) resta accettato: mostra comunque il menu, ma con `PROCEED WITH LIVE PREVIEW` come prima voce.
 
-`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` con l'ultimo report reale.
+`--site` salta la ricerca: leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md` con l'ultimo report reale. Se Base44 non è collegato, scrivi prima la guida in 3 step di quel file e solo dopo apri il suo menu di attesa.
 
 ## Avanzamento
 
@@ -248,7 +248,7 @@ Solo dopo un report reale completato (non con `--dry-run`), apri un menu con Ask
 2. `DONE`: Finish here; the report stays saved
 3. `START OVER`: Start a new search
 
-- **CREATE A SITE WITH BASE44:** leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, passando il percorso del report JSON appena creato.
+- **CREATE A SITE WITH BASE44:** leggi e segui `~/.claude/skills/ad-library-scout/SITE_BUILDER.md`, passando il percorso del report JSON appena creato. Anche qui, se Base44 non è collegato, la guida in 3 step viene sempre prima del menu di attesa.
 - **DONE**, o menu chiuso: saluta e termina.
 - **START OVER:** dimentica keyword e progetto e riparti dal menu del passo 2. Non cancellare i report: servono a non riproporre gli stessi prodotti.
 

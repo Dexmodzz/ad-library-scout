@@ -23,24 +23,50 @@ Gli strumenti si chiamano `mcp__base44__<nome>`. Se non sono già caricati, cerc
 
 **Se risponde**, vai al controllo del piano.
 
-**Se lo strumento non esiste o manca l'autenticazione**, mostra questa guida:
+**Se lo strumento non esiste o manca l'autenticazione**, servono sempre guida e menu, in quest'ordine. Non aprire MAI il menu senza aver prima scritto la guida completa, nemmeno quando lo riapri dopo un tentativo fallito.
 
-> 1. **Apri un nuovo terminale** (lasciando aperta questa finestra di Claude Code) e collega il server MCP di Base44 con:
->    `claude mcp add --transport http base44 https://app.base44.com/mcp --scope user`
-> 2. **Torna qui in Claude Code**, digita `/mcp`, seleziona `base44` e clicca **Authenticate** per fare il login sul browser (basta farlo una sola volta). Nella pagina di Base44 scegli il workspace e concedi anche l'accesso alla sandbox (`sandbox:write`): senza, posso leggere l'app ma non modificarla.
-> 3. **Conferma qui sotto** appena hai finito.
+**a) Guida**, come testo in chat:
 
-Subito sotto apri il menu, header `Base44`, domanda `Is the Base44 MCP server connected?`:
+> **Collega Base44 a Claude Code (si fa una sola volta)**
+>
+> **Step 1 – In un nuovo terminale**, senza chiudere Claude Code: incolla questo comando e premi Invio.
+>
+> ```bash
+> claude mcp add --transport http base44 https://app.base44.com/mcp --scope user
+> ```
+>
+> Cosa aspettarti: `Added HTTP MCP server base44 ... to user config`. Il server è registrato, ma il login non è ancora fatto.
+>
+> **Step 2 – Qui in Claude Code:** chiudi il menu con Esc, digita `/mcp`, seleziona `base44` e avvia **Authenticate**. Se Base44 chiede i permessi, concedi anche quelli di scrittura (sandbox): senza, posso leggere l'app ma non modificarla.
+>
+> Cosa aspettarti: si apre il browser con il login di Base44. Dopo l'accesso torna qui: `base44` risulta connesso.
+>
+> **Step 3 – Solo dopo aver visto la conferma**, scrivi `fatto` oppure usa il menu qui sotto.
 
-1. `MCP CONNECTED`: I added the server and signed in
+**b) Menu**, subito dopo, con AskUserQuestion e header `Base44`. Mentre il menu è aperto la guida può non essere visibile, quindi la domanda ripete comando e passi. Testo della domanda, da riportare intero:
+
+> Base44 non è ancora collegato. 1) In un nuovo terminale esegui: `claude mcp add --transport http base44 https://app.base44.com/mcp --scope user` 2) Premi Esc per chiudere questo menu, digita /mcp, seleziona base44 e poi Authenticate. 3) Quando risulta connesso scrivi "fatto". Hai già finito?
+
+1. `MCP CONNECTED`: I ran the command, signed in and base44 shows as connected
 2. `CANCEL`: Stop here; the report stays saved
 
-Il menu blocca il prompt: per digitare `/mcp` l'utente deve prima chiuderlo con Esc. Dillo sopra il menu: "Per digitare `/mcp` chiudi il menu con Esc; quando hai finito scrivi `fatto`". Quindi un menu chiuso con Esc NON è un annullamento: chiudi il turno in silenzio e aspetta. "fatto", "ok" o simili valgono `MCP CONNECTED`.
+La terza voce, per scrivere altro, la aggiunge da solo AskUserQuestion: non crearne una uguale. Se AskUserQuestion non è disponibile, scrivi le voci come testo e aggiungi `3) TYPE SOMETHING ELSE`.
 
-- **MCP CONNECTED:** ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui. Se non risponde, di' quale dei due casi vedi e riapri il menu:
-  - *serve il login:* ripeti il passaggio 2;
-  - *`base44` non compare in `/mcp`:* la sessione già aperta può non vedere un server appena aggiunto. Suggerisci `/reload-plugins`; se non basta, di' di lasciare aperta questa finestra, avviare `claude` nel nuovo terminale e scrivere `/ad-library-scout --site`, che riparte da qui con lo stesso report.
+**c) Risposta:**
+
+- **MCP CONNECTED**, "fatto", "ok" o simili: ripeti ToolSearch e `list_user_apps`. Se risponde, prosegui. Altrimenti di' cosa manca usando la tabella, poi ripeti guida e menu.
 - **CANCEL:** scrivi il percorso del report e termina.
+- **Menu chiuso con Esc:** NON è un annullamento, l'utente sta scrivendo `/mcp`. Chiudi il turno senza altri menu e aspetta.
+- **Testo libero:** è una richiesta di aiuto o un errore incollato. Rispondi al problema con la tabella, poi ripeti guida e menu. Non eseguire tu il comando.
+
+| Cosa vede l'utente | Cosa fare |
+|---|---|
+| `MCP server base44 already exists` | Il server è già registrato: passa allo Step 2 |
+| `claude: command not found` | Il terminale non trova Claude Code: aprirne uno uguale a quello da cui è stato avviato, oppure usare il percorso stampato lì da `which claude` |
+| `base44` non compare in `/mcp` | La sessione aperta può non vedere un server appena aggiunto: digitare `/reload-plugins`. Se non basta, lasciare aperta questa finestra, avviare `claude` nel nuovo terminale e scrivere `/ad-library-scout --site`, che riparte da qui con lo stesso report |
+| `Needs authentication` | Manca il login: Step 2 |
+| Il browser non si apre | Copiare nel browser l'indirizzo mostrato da Claude Code |
+| Login rifiutato | Controllare di avere un piano Builder o superiore e il workspace giusto, poi ripetere lo Step 2 |
 
 **Piano:** se una risposta dell'MCP indica il piano, usala. Se non è leggibile, apri un menu con `YES` e `NO` e questa domanda:
 
